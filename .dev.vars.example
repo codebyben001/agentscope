@@ -1,0 +1,6 @@
+# Optional local secrets. Copy to .dev.vars, which is gitignored.
+# Do not commit real values.
+# OPENAI_API_KEY=
+# ANTHROPIC_API_KEY=
+# Replay stays on the mock provider until you also set REPLAY_ENABLED = "true"
+# and REPLAY_PROVIDER = "openai" or "anthropic" in a private environment.

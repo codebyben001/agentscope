@@ -1,0 +1,8 @@
+node_modules
+dist
+coverage
+.wrangler
+pnpm-lock.yaml
+apps/web/dist
+apps/worker/worker-configuration.d.ts
+wrangler.deploy.jsonc

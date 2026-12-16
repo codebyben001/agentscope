@@ -1,0 +1,46 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "agentscope",
+  "main": "apps/worker/src/index.ts",
+  "compatibility_date": "2026-12-16",
+  "compatibility_flags": ["nodejs_compat"],
+  "observability": {
+    "enabled": true,
+    "logs": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+    },
+    "traces": {
+      "enabled": true,
+      "head_sampling_rate": 1,
+    },
+  },
+  "routes": [{ "pattern": "agentscope.codebyben.dev", "custom_domain": true }],
+  "assets": {
+    "directory": "./apps/web/dist",
+    "binding": "ASSETS",
+    "not_found_handling": "single-page-application",
+    "run_worker_first": true,
+  },
+  "vars": {
+    "DEMO_MODE": "true",
+    "REPLAY_PROVIDER": "mock",
+    "REPLAY_ENABLED": "false",
+  },
+  // database_id is intentionally omitted. `scripts/setup.mjs` creates the D1
+  // database named "agentscope", writes the id into gitignored wrangler.deploy.jsonc,
+  // and applies migrations. Do not commit an account-specific id.
+  "d1_databases": [
+    {
+      "binding": "DB",
+      "database_name": "agentscope",
+      "migrations_dir": "migrations",
+    },
+  ],
+  "r2_buckets": [
+    {
+      "binding": "PAYLOADS",
+      "bucket_name": "agentscope-payloads",
+    },
+  ],
+}

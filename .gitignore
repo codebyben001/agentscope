@@ -1,0 +1,13 @@
+node_modules
+dist
+coverage
+.wrangler
+*.tsbuildinfo
+.env
+.dev.vars
+!.dev.vars.example
+.DS_Store
+apps/web/dist
+apps/worker/worker-configuration.d.ts
+wrangler.deploy.jsonc
+.agentscope/
