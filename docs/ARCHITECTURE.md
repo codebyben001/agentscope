@@ -1,25 +1,23 @@
 # Architecture
 
-AgentScope is a monorepo. `packages/core` is pure TypeScript: the span model, validation, OTLP/JSON translation, cost estimates, line diff, and the fictional demo traces. `packages/sdk` is a zero-runtime-dependency client. `apps/worker` is the Hono application deployed as a Cloudflare Worker. `apps/web` is a Vite React UI built into static assets and served by the same Worker.
+AgentScope is a monorepo. `packages/core` is pure TypeScript: the span model, validation, OTLP/JSON translation, cost estimates, line diff, and the synthetic trace. `packages/sdk` is a zero-runtime-dependency client. `apps/worker` is the Hono application deployed as a Cloudflare Worker. `apps/web` is a Vite React UI built into static assets and served by the same Worker.
 
 ## Request paths
 
-| Method and path              | Auth           | What it does                                                                 |
-| ---------------------------- | -------------- | ---------------------------------------------------------------------------- |
-| `GET /api/health`            | none           | `{ ok: true }`                                                               |
-| `GET /api/meta`              | none           | Demo mode, data source, replay provider id, price-table version              |
-| `GET /api/traces`            | none           | Trace list. In demo mode, only `demo = 1`                                    |
-| `GET /api/traces/:id`        | none           | Trace, spans, token/cost breakdown, suggested replay prompts                 |
-| `GET /api/diff?left=&right=` | none           | Aligns spans by kind, name, and occurrence, then line-diffs input and output |
-| `POST /api/replay`           | none           | Re-runs one LLM span's prompt through the configured provider                |
-| `POST /api/v1/ingest`        | `Bearer ask_…` | Native batch from the SDK                                                    |
-| `POST /v1/traces`            | `Bearer ask_…` | OTLP/HTTP JSON                                                               |
+| Method and path              | Auth        | What it does                                                            |
+| ---------------------------- | ----------- | ----------------------------------------------------------------------- |
+| `GET /api/health`            | none        | `{ ok: true }`                                                          |
+| `GET /api/meta`              | none        | Demo mode, `deployedCommit`, replay label, price-table version          |
+| `GET /api/traces`            | project key | Trace list for that project only                                        |
+| `GET /api/traces/:id`        | project key | Trace, spans, token/cost breakdown, suggested replay prompts            |
+| `GET /api/diff?left=&right=` | project key | Both traces must belong to the key's project                            |
+| `POST /api/replay`           | project key | Re-runs one LLM span. The span's trace must belong to the key's project |
+| `POST /api/v1/ingest`        | project key | Native batch from the SDK                                               |
+| `POST /v1/traces`            | project key | OTLP/HTTP JSON                                                          |
 
-Unauthenticated routes are rate limited per isolate by `CF-Connecting-IP` (120 reads/min, 20 replays/min). Ingest is limited per project (60/min). Missing `CF-Connecting-IP` shares the bucket `unknown`, which is stricter, not more open. API responses send `cache-control: no-store`.
+The public page does not call the read routes. It renders the synthetic trace from `packages/core/src/demo.ts` at `/traces/d17e0000d17e0000d17e0000d17e0000`. A missing or revoked key is 401. A trace owned by another project is 404. Authenticated reads, diffs, and replays are rate limited per project (120 reads/min, 20 replays/min, 60 ingests/min). API responses send `cache-control: no-store`.
 
-When `DEMO_MODE` is not `"false"`, reads filter to `demo = 1`. A trace id that exists but is not a demo row returns 404, the same as an unknown id. `DEMO_MODE=false` returns every row. That is a single-tenant private mode and must not be exposed on a public hostname.
-
-If D1 throws, reads fall back to the in-memory copy of the example traces and the JSON includes `"dataSource": "embedded"`. Ingest does not fall back. A failed write is 503, not a silent success.
+`DEMO_MODE` defaults to `true` and forces mock replay. It does not open project rows to anonymous callers. `deployedCommit` is the `DEPLOYED_COMMIT` var: `local` in `wrangler dev`, and the git SHA on a GitHub deploy. If the store throws, the read returns 503. There is no in-memory fallback of project rows.
 
 ## Storage
 
@@ -29,7 +27,7 @@ API keys are stored as SHA-256 hex plus a short prefix. The raw key is printed o
 
 Ingest is idempotent on `(trace_id, span_id)`. A second batch replaces the span and recomputes the trace aggregate: status is `error` if any span failed, token totals are sums, and cost is the sum of priced spans. `cost_complete` is false when an LLM span has tokens but no price-table match. Demo rows reject further writes with 409. A trace id owned by another project also returns 409. The client cannot set `demo`; the native schema rejects unknown fields, and the write path passes `demo = false`.
 
-Payloads of 4 KiB or less are JSON in `input_inline` / `output_inline`. Larger payloads, up to 256 KiB each, are `put` to R2 at `p/{projectId}/{traceId}/{spanId}/input|output`. The key is built from validated ids. Replacing a large payload leaves the previous object in the bucket until a later cleanup. That is recorded in the roadmap.
+Payloads of 4 KiB or less are JSON in `input_inline` / `output_inline`. Larger payloads, up to 256 KiB each, are `put` to R2 at `p/{projectId}/{traceId}/{spanId}/input|output`. The key is built from validated ids. Replacing a large payload leaves the previous object in the bucket.
 
 The request body is capped at 1 MiB and is refused from `Content-Length` before it is buffered. JSON values are walked for depth and node count so a small body cannot be a deep nest.
 

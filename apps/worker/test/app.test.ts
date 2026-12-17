@@ -1,11 +1,13 @@
 import { describe, expect, it } from "vitest";
-import { demoTraces, MemoryRateLimiter, sha256Hex } from "@agentscope/core";
+import { MOCK_REPLAY_LABEL, sha256Hex } from "@agentscope/core";
 import { createApp } from "../src/app.js";
 import { MemoryPayloadStore } from "../src/payloads.js";
 import { MemoryTraceStore } from "../src/memory-store.js";
 import { OpenAIProvider } from "../src/providers.js";
+import { MemoryRateLimiter } from "@agentscope/core";
 
 const TOKEN = `ask_${"a".repeat(40)}`;
+const OTHER = `ask_${"b".repeat(40)}`;
 
 async function harness(options?: {
   demoMode?: boolean;
@@ -23,10 +25,23 @@ async function harness(options?: {
     hash,
     createdAt: Date.now(),
   });
+  await store.insertApiKey({
+    id: "key_other",
+    projectId: "proj_other",
+    projectName: "other",
+    name: "other",
+    prefix: OTHER.slice(0, 12),
+    hash: await sha256Hex(OTHER),
+    createdAt: Date.now(),
+  });
   const app = createApp({
     store,
-    fallback: store,
-    config: { demoMode: options?.demoMode ?? true, replayEnabled: false, replayProviderId: "mock" },
+    config: {
+      demoMode: options?.demoMode ?? true,
+      replayEnabled: false,
+      replayProviderId: "mock",
+      deployedCommit: "local",
+    },
     providers: {
       mock: {
         id: "mock",
@@ -38,7 +53,7 @@ async function harness(options?: {
             inputTokens: 1,
             outputTokens: 1,
             mock: true,
-            note: "Mock provider. No external model was called.",
+            note: MOCK_REPLAY_LABEL,
           };
         },
       },
@@ -46,6 +61,10 @@ async function harness(options?: {
     ...(options?.limiter ? { limiter: options.limiter } : {}),
   });
   return { app, store, hash };
+}
+
+function bearer(token = TOKEN): Record<string, string> {
+  return { authorization: `Bearer ${token}`, "content-type": "application/json" };
 }
 
 async function json(app: ReturnType<typeof createApp>, path: string, init?: RequestInit) {
@@ -58,31 +77,175 @@ async function json(app: ReturnType<typeof createApp>, path: string, init?: Requ
   };
 }
 
-describe("public demo api", () => {
-  it("lists only demo traces and hides ingested project data", async () => {
+describe("project scoped api", () => {
+  it("requires a project key for reads, diffs, and replay", async () => {
     const { app } = await harness();
-    const listed = await json(app, "/api/traces");
-    expect(listed.status).toBe(200);
-    const traces = listed.body.traces as { id: string; demo: boolean }[];
-    expect(traces.length).toBe(demoTraces().length);
-    expect(traces.every((trace) => trace.demo)).toBe(true);
-    expect(listed.headers.get("x-frame-options")).toBe("DENY");
-    expect(listed.headers.get("content-security-policy")).toContain("default-src 'self'");
-
-    const ingested = await json(app, "/api/v1/ingest", {
-      method: "POST",
-      headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
-      body: JSON.stringify(privateTrace()),
-    });
-    expect(ingested.status).toBe(200);
-    const again = await json(app, "/api/traces");
+    expect((await json(app, "/api/traces")).status).toBe(401);
+    expect((await json(app, "/api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")).status).toBe(401);
     expect(
-      (again.body.traces as { id: string }[]).some(
-        (trace) => trace.id === "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+      (
+        await json(
+          app,
+          "/api/diff?left=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&right=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        )
+      ).status,
+    ).toBe(401);
+    expect(
+      (
+        await json(app, "/api/replay", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            traceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+            spanId: "aaaaaaaaaaaaaaaa",
+            prompt: "hello",
+          }),
+        })
+      ).status,
+    ).toBe(401);
+    const meta = await json(app, "/api/meta");
+    expect(meta.status).toBe(200);
+    expect(meta.body.deployedCommit).toBe("local");
+    expect((meta.body.replay as { label: string }).label).toBe(MOCK_REPLAY_LABEL);
+    expect(meta.headers.get("x-frame-options")).toBe("DENY");
+  });
+
+  it("hides another project's traces from list, get, diff, and replay", async () => {
+    const { app } = await harness();
+    expect(
+      (
+        await json(app, "/api/v1/ingest", {
+          method: "POST",
+          headers: bearer(TOKEN),
+          body: JSON.stringify(
+            traceBody("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa", 10, 4),
+          ),
+        })
+      ).status,
+    ).toBe(200);
+    expect(
+      (
+        await json(app, "/api/v1/ingest", {
+          method: "POST",
+          headers: bearer(OTHER),
+          body: JSON.stringify(
+            traceBody("bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", "bbbbbbbbbbbbbbbb", 30, 9),
+          ),
+        })
+      ).status,
+    ).toBe(200);
+
+    const mine = await json(app, "/api/traces", { headers: bearer(TOKEN) });
+    expect(mine.status).toBe(200);
+    const ids = (mine.body.traces as { id: string }[]).map((trace) => trace.id);
+    expect(ids).toEqual(["aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"]);
+
+    expect(
+      (await json(app, "/api/traces/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb", { headers: bearer(TOKEN) }))
+        .status,
+    ).toBe(404);
+    expect(
+      (
+        await json(
+          app,
+          "/api/diff?left=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&right=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+          { headers: bearer(TOKEN) },
+        )
+      ).status,
+    ).toBe(404);
+    const foreignReplay = await json(app, "/api/replay", {
+      method: "POST",
+      headers: bearer(TOKEN),
+      body: JSON.stringify({
+        traceId: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        spanId: "bbbbbbbbbbbbbbbb",
+        prompt: "should not run",
+      }),
+    });
+    expect(foreignReplay.status).toBe(404);
+
+    const own = await json(app, "/api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", {
+      headers: bearer(TOKEN),
+    });
+    expect(own.status).toBe(200);
+    const replay = await json(app, "/api/replay", {
+      method: "POST",
+      headers: bearer(TOKEN),
+      body: JSON.stringify({
+        traceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        spanId: "aaaaaaaaaaaaaaaa",
+        prompt: "edited prompt",
+        provider: "openai",
+        apiKey: "sk-nope",
+      }),
+    });
+    expect(replay.status).toBe(400);
+    const allowed = await json(app, "/api/replay", {
+      method: "POST",
+      headers: bearer(TOKEN),
+      body: JSON.stringify({
+        traceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        spanId: "aaaaaaaaaaaaaaaa",
+        prompt: "edited prompt",
+      }),
+    });
+    expect(allowed.status).toBe(200);
+    expect(allowed.body.note).toBe(MOCK_REPLAY_LABEL);
+    expect(allowed.body.text).toContain("edited prompt");
+  });
+
+  it("diffs two traces that belong to the same project", async () => {
+    const { app } = await harness();
+    await json(app, "/api/v1/ingest", {
+      method: "POST",
+      headers: bearer(TOKEN),
+      body: JSON.stringify(
+        traceBody("cccccccccccccccccccccccccccccccc", "cccccccccccccccc", 10, 4, "run a"),
       ),
-    ).toBe(false);
-    const hidden = await json(app, "/api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa");
-    expect(hidden.status).toBe(404);
+    });
+    await json(app, "/api/v1/ingest", {
+      method: "POST",
+      headers: bearer(TOKEN),
+      body: JSON.stringify(
+        traceBody("dddddddddddddddddddddddddddddddd", "dddddddddddddddd", 30, 9, "run b"),
+      ),
+    });
+    const diff = await json(
+      app,
+      "/api/diff?left=cccccccccccccccccccccccccccccccc&right=dddddddddddddddddddddddddddddddd",
+      { headers: bearer(TOKEN) },
+    );
+    expect(diff.status).toBe(200);
+    expect(diff.body.summary).toMatchObject({ inputTokenDelta: 20, outputTokenDelta: 5 });
+  });
+
+  it("does not treat like wildcards as match-all", async () => {
+    const { app } = await harness();
+    await json(app, "/api/v1/ingest", {
+      method: "POST",
+      headers: bearer(TOKEN),
+      body: JSON.stringify(
+        traceBody("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa", 10, 4, "private run"),
+      ),
+    });
+    const wild = await json(app, "/api/traces?q=%25", { headers: bearer(TOKEN) });
+    expect(wild.body.traces).toEqual([]);
+    const found = await json(app, "/api/traces?q=private", { headers: bearer(TOKEN) });
+    expect((found.body.traces as unknown[]).length).toBe(1);
+  });
+
+  it("rate limits authenticated reads", async () => {
+    const limiter = new MemoryRateLimiter(
+      { read: 2, replay: 5, ingest: 5 },
+      60_000,
+      () => 1_700_000_000_000,
+    );
+    const { app } = await harness({ limiter });
+    expect((await json(app, "/api/traces", { headers: bearer(TOKEN) })).status).toBe(200);
+    expect((await json(app, "/api/traces", { headers: bearer(TOKEN) })).status).toBe(200);
+    const blocked = await json(app, "/api/traces", { headers: bearer(TOKEN) });
+    expect(blocked.status).toBe(429);
+    expect(blocked.headers.get("retry-after")).toBeTruthy();
   });
 
   it("rejects ingest without a key, with a revoked key, and without json", async () => {
@@ -110,82 +273,20 @@ describe("public demo api", () => {
       (
         await json(app, "/api/v1/ingest", {
           method: "POST",
-          headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
-          body: JSON.stringify(privateTrace()),
+          headers: bearer(TOKEN),
+          body: JSON.stringify(
+            traceBody("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa", 10, 4),
+          ),
         })
       ).status,
     ).toBe(401);
-  });
-
-  it("replays an llm step with the mock provider and ignores provider override fields", async () => {
-    const { app } = await harness();
-    const replay = await json(app, "/api/replay", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        traceId: "33333333333333333333333333333333",
-        spanId: "3333333333333332",
-        prompt: "Explain line L2, but mention the fictional policy.",
-      }),
-    });
-    expect(replay.status).toBe(200);
-    expect(replay.body.mock).toBe(true);
-    expect(replay.body.text).toContain("Explain line L2");
-    const rejected = await json(app, "/api/replay", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({
-        traceId: "33333333333333333333333333333333",
-        spanId: "3333333333333332",
-        prompt: "x",
-        provider: "openai",
-        apiKey: "sk-nope",
-      }),
-    });
-    expect(rejected.status).toBe(400);
-  });
-
-  it("diffs the two invoice examples", async () => {
-    const { app } = await harness();
-    const diff = await json(
-      app,
-      "/api/diff?left=33333333333333333333333333333333&right=44444444444444444444444444444444",
-    );
-    expect(diff.status).toBe(200);
-    expect(diff.body.summary).toMatchObject({ inputTokenDelta: 180, outputTokenDelta: 80 });
-  });
-
-  it("does not treat like wildcards as match-all", async () => {
-    const { app } = await harness();
-    const all = await json(app, "/api/traces");
-    const wild = await json(app, "/api/traces?q=%25");
-    expect((all.body.traces as unknown[]).length).toBeGreaterThan(0);
-    expect(wild.body.traces).toEqual([]);
-  });
-
-  it("rate limits public reads", async () => {
-    const limiter = new MemoryRateLimiter(
-      { read: 2, replay: 5, ingest: 5 },
-      60_000,
-      () => 1_700_000_000_000,
-    );
-    const { app } = await harness({ limiter });
-    expect((await json(app, "/api/traces")).status).toBe(200);
-    expect((await json(app, "/api/traces")).status).toBe(200);
-    const blocked = await json(app, "/api/traces");
-    expect(blocked.status).toBe(429);
-    expect(blocked.headers.get("retry-after")).toBeTruthy();
   });
 
   it("rejects oversized declared bodies and protobuf otlp", async () => {
     const { app } = await harness();
     const big = await json(app, "/api/v1/ingest", {
       method: "POST",
-      headers: {
-        authorization: `Bearer ${TOKEN}`,
-        "content-type": "application/json",
-        "content-length": "5000000",
-      },
+      headers: { ...bearer(TOKEN), "content-length": "5000000" },
       body: "{}",
     });
     expect(big.status).toBe(413);
@@ -197,7 +298,7 @@ describe("public demo api", () => {
     expect(proto.status).toBe(415);
   });
 
-  it("ingests otlp json for the authenticated project", async () => {
+  it("ingests otlp json only into the authenticated project", async () => {
     const { app } = await harness({ demoMode: false });
     const start = BigInt(Date.UTC(2026, 11, 10)) * 1_000_000n;
     const response = await json(app, "/v1/traces", {
@@ -211,8 +312,8 @@ describe("public demo api", () => {
               {
                 spans: [
                   {
-                    traceId: "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
-                    spanId: "bbbbbbbbbbbbbbbb",
+                    traceId: "eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee",
+                    spanId: "eeeeeeeeeeeeeeee",
                     name: "chat",
                     startTimeUnixNano: start.toString(),
                     endTimeUnixNano: (start + 1_000_000_000n).toString(),
@@ -232,27 +333,26 @@ describe("public demo api", () => {
       }),
     });
     expect(response.status).toBe(200);
-    const visible = await json(app, "/api/traces/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb");
+    const visible = await json(app, "/api/traces/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", {
+      headers: bearer(TOKEN),
+    });
     expect(visible.status).toBe(200);
     expect((visible.body.trace as { inputTokens: number }).inputTokens).toBe(4);
+    expect(
+      (await json(app, "/api/traces/eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", { headers: bearer(OTHER) }))
+        .status,
+    ).toBe(404);
   });
 
-  it("falls back to embedded demo traces when the primary store throws", async () => {
-    const primary = new MemoryTraceStore(new MemoryPayloadStore());
-    primary.ensureDemo = async () => {
+  it("returns 503 when the store fails and does not substitute another project's traces", async () => {
+    const store = new MemoryTraceStore(new MemoryPayloadStore());
+    const { app } = await harness({ store });
+    store.list = async () => {
       throw new Error("d1 down");
     };
-    const fallback = new MemoryTraceStore(new MemoryPayloadStore());
-    const app = createApp({
-      store: primary,
-      fallback,
-      config: { demoMode: true, replayEnabled: false, replayProviderId: "mock" },
-      providers: {},
-    });
-    const response = await json(app, "/api/traces");
-    expect(response.status).toBe(200);
-    expect(response.body.dataSource).toBe("embedded");
-    expect((response.body.traces as unknown[]).length).toBe(demoTraces().length);
+    const response = await json(app, "/api/traces", { headers: bearer(TOKEN) });
+    expect(response.status).toBe(503);
+    expect(response.body.error).toBe("store unavailable");
   });
 });
 
@@ -277,18 +377,24 @@ describe("openai replay provider", () => {
   });
 });
 
-function privateTrace() {
+function traceBody(
+  traceId: string,
+  spanId: string,
+  inputTokens: number,
+  outputTokens: number,
+  name = "private run",
+) {
   const start = Date.UTC(2026, 11, 10, 0, 0, 0);
   return {
     traces: [
       {
-        traceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
-        name: "private run",
+        traceId,
+        name,
         serviceName: "unit",
         agentName: "unit-agent",
         spans: [
           {
-            spanId: "aaaaaaaaaaaaaaaa",
+            spanId,
             parentSpanId: null,
             name: "chat",
             kind: "llm",
@@ -299,8 +405,8 @@ function privateTrace() {
             responseModel: "gpt-4o-mini",
             startedAt: start,
             endedAt: start + 100,
-            inputTokens: 10,
-            outputTokens: 5,
+            inputTokens,
+            outputTokens,
             finishReasons: ["stop"],
             attributes: {},
             input: { messages: [{ role: "user", content: "private" }] },

@@ -1,3 +1,9 @@
+import {
+  MOCK_REPLAY_LABEL,
+  MockProvider,
+  SYNTHETIC_TRACE_ID,
+  syntheticTraceView,
+} from "@agentscope/core";
 import { useEffect, useState } from "react";
 import {
   fetchDiff,
@@ -5,6 +11,7 @@ import {
   fetchTrace,
   fetchTraces,
   replay,
+  setApiKey,
   type DiffResponse,
   type Meta,
   type SpanPublic,
@@ -13,11 +20,26 @@ import {
 } from "./api";
 import { barBox, formatCost, formatDuration, formatWhen, spanDepths } from "./layout";
 
+const SYNTHETIC = syntheticTraceView();
+
 export function App() {
   const route = useRoute();
   const [meta, setMeta] = useState<Meta | null>(null);
   const [metaError, setMetaError] = useState<string | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
+  const [apiKey, setKey] = useState(() => {
+    const stored = sessionStorage.getItem("agentscope.projectKey") ?? "";
+    setApiKey(stored);
+    return stored;
+  });
+
+  function saveKey(value: string) {
+    const next = value.trim();
+    setKey(next);
+    setApiKey(next);
+    if (next) sessionStorage.setItem("agentscope.projectKey", next);
+    else sessionStorage.removeItem("agentscope.projectKey");
+  }
 
   useEffect(() => {
     fetchMeta()
@@ -44,17 +66,24 @@ export function App() {
         </nav>
       </header>
       <main>
-        <Banner meta={meta} error={metaError} />
+        <Banner meta={meta} error={metaError} signedIn={apiKey.length > 0} />
+        <KeyField value={apiKey} onChange={saveKey} />
         {detail?.[1] ? (
-          <Detail id={detail[1]} go={route.go} />
+          <Detail id={detail[1]} go={route.go} signedIn={apiKey.length > 0} />
         ) : diff ? (
-          <DiffView search={route.search} go={route.go} />
+          <DiffView search={route.search} go={route.go} signedIn={apiKey.length > 0} />
         ) : (
-          <List go={route.go} selected={selected} setSelected={setSelected} />
+          <List
+            go={route.go}
+            selected={selected}
+            setSelected={setSelected}
+            signedIn={apiKey.length > 0}
+            apiKey={apiKey}
+          />
         )}
       </main>
       <footer className="footer">
-        <span>AgentScope</span>
+        <span>AgentScope · deployed-commit {meta?.deployedCommit ?? "local"}</span>
         <span>
           <a href="https://codebyben.dev">codebyben.dev</a>
           {" · "}
@@ -67,31 +96,71 @@ export function App() {
   );
 }
 
-function Banner({ meta, error }: { meta: Meta | null; error: string | null }) {
+function Banner({
+  meta,
+  error,
+  signedIn,
+}: {
+  meta: Meta | null;
+  error: string | null;
+  signedIn: boolean;
+}) {
   if (error) return <div className="banner">Could not load instance metadata. {error}</div>;
   if (!meta) return <div className="banner">Loading…</div>;
-  if (!meta.demoMode) {
+  if (!signedIn) {
     return (
       <div className="banner">
-        <strong>demo mode off.</strong> Anyone who can open this host can read every stored trace.
-        Do not put this mode on a public hostname.
-      </div>
-    );
-  }
-  if (meta.dataSource === "embedded") {
-    return (
-      <div className="banner">
-        <strong>demo data.</strong> The database could not be read, so this page is showing the
-        built-in fictional example traces.
+        <strong>synthetic trace.</strong> This page shows one checked-in fictional run where a
+        planned replacement diverged into a refund. It is not live traffic. {MOCK_REPLAY_LABEL} Cost
+        figures are estimates from published list prices ({meta.priceTable.version}), not an
+        invoice.
       </div>
     );
   }
   return (
     <div className="banner">
-      <strong>demo data.</strong> These are fictional example traces shipped with AgentScope, not
-      live traffic. Cost figures are estimates from published list prices ({meta.priceTable.version}
-      ), not an invoice.
+      <strong>project key.</strong> Lists, diffs, and replay are limited to this key's project.
+      {MOCK_REPLAY_LABEL}
     </div>
+  );
+}
+
+function KeyField({ value, onChange }: { value: string; onChange: (value: string) => void }) {
+  const [draft, setDraft] = useState(value);
+  return (
+    <form
+      className="row"
+      onSubmit={(event) => {
+        event.preventDefault();
+        onChange(draft);
+      }}
+    >
+      <label>
+        Project key
+        <input
+          value={draft}
+          autoComplete="off"
+          spellCheck={false}
+          aria-label="project key"
+          onChange={(event) => setDraft(event.target.value)}
+        />
+      </label>
+      <button className="btn" type="submit">
+        Use key
+      </button>
+      {value ? (
+        <button
+          className="btn ghost"
+          type="button"
+          onClick={() => {
+            setDraft("");
+            onChange("");
+          }}
+        >
+          Clear
+        </button>
+      ) : null}
+    </form>
   );
 }
 
@@ -99,10 +168,14 @@ function List({
   go,
   selected,
   setSelected,
+  signedIn,
+  apiKey,
 }: {
   go: (href: string) => void;
   selected: string[];
   setSelected: (ids: string[]) => void;
+  signedIn: boolean;
+  apiKey: string;
 }) {
   const [q, setQ] = useState("");
   const [status, setStatus] = useState("all");
@@ -112,6 +185,11 @@ function List({
 
   useEffect(() => {
     const handle = setTimeout(() => {
+      if (!signedIn) {
+        setTraces(filterSynthetic(q, status, model));
+        setError(null);
+        return;
+      }
       fetchTraces({ q, status, model })
         .then((result) => {
           setTraces(result.traces);
@@ -120,7 +198,7 @@ function List({
         .catch((reason: unknown) => setError(message(reason)));
     }, 150);
     return () => clearTimeout(handle);
-  }, [q, status, model]);
+  }, [q, status, model, signedIn, apiKey]);
 
   function toggle(id: string) {
     setSelected(
@@ -225,13 +303,32 @@ function List({
   );
 }
 
-function Detail({ id, go }: { id: string; go: (href: string) => void }) {
+function Detail({
+  id,
+  go,
+  signedIn,
+}: {
+  id: string;
+  go: (href: string) => void;
+  signedIn: boolean;
+}) {
   const [detail, setDetail] = useState<TraceDetail | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [active, setActive] = useState<string | null>(null);
 
   useEffect(() => {
     setDetail(null);
+    setError(null);
+    if (!signedIn && id === SYNTHETIC_TRACE_ID) {
+      const value = { ...SYNTHETIC, dataSource: "synthetic" as const };
+      setDetail(value);
+      setActive(value.spans.find((span) => span.kind === "llm")?.id ?? value.spans[0]?.id ?? null);
+      return;
+    }
+    if (!signedIn) {
+      setError("This trace requires a project key.");
+      return;
+    }
     fetchTrace(id)
       .then((value) => {
         setDetail(value);
@@ -240,7 +337,7 @@ function Detail({ id, go }: { id: string; go: (href: string) => void }) {
         );
       })
       .catch((reason: unknown) => setError(message(reason)));
-  }, [id]);
+  }, [id, signedIn]);
 
   if (error) return <p className="error">{error}</p>;
   if (!detail) return <p className="muted">Loading trace…</p>;
@@ -255,6 +352,7 @@ function Detail({ id, go }: { id: string; go: (href: string) => void }) {
         </a>
       </p>
       <h2>{detail.trace.name}</h2>
+      <Divergence spans={detail.spans} />
       <div className="stats">
         <div className="card">
           <span>status</span>
@@ -287,11 +385,20 @@ function Detail({ id, go }: { id: string; go: (href: string) => void }) {
           return (
             <button
               key={item.id}
-              className={item.id === active ? "span-row selected" : "span-row"}
+              className={[
+                "span-row",
+                item.id === active ? "selected" : "",
+                item.attributes["agentscope.diverged"] === true ? "diverged" : "",
+              ]
+                .filter(Boolean)
+                .join(" ")}
               onClick={() => setActive(item.id)}
             >
               <span style={{ paddingLeft: (depths.get(item.id) ?? 0) * 14 }}>
                 <span className={`pill ${item.kind}`}>{item.kind}</span> {item.name}
+                {item.attributes["agentscope.diverged"] === true ? (
+                  <span className="pill error"> diverged</span>
+                ) : null}
               </span>
               <span className="track" aria-hidden="true">
                 <span className={`bar ${item.kind}`} style={box} />
@@ -326,9 +433,27 @@ function Detail({ id, go }: { id: string; go: (href: string) => void }) {
           traceId={detail.trace.id}
           span={span}
           suggestion={detail.suggest[span.id] ?? ""}
+          local={!signedIn}
         />
       ) : null}
     </section>
+  );
+}
+
+function Divergence({ spans }: { spans: SpanPublic[] }) {
+  const diverged = spans.find((span) => span.attributes["agentscope.diverged"] === true);
+  const planned = spans.find(
+    (span) => typeof span.attributes["agentscope.plannedTool"] === "string",
+  );
+  if (!diverged) return null;
+  const plannedTool =
+    typeof planned?.attributes["agentscope.plannedTool"] === "string"
+      ? planned.attributes["agentscope.plannedTool"]
+      : "unknown";
+  return (
+    <p className="error">
+      Diverged at {diverged.toolName ?? diverged.name}. The planned tool was {plannedTool}.
+    </p>
   );
 }
 
@@ -336,10 +461,12 @@ function SpanPanel({
   traceId,
   span,
   suggestion,
+  local,
 }: {
   traceId: string;
   span: SpanPublic;
   suggestion: string;
+  local: boolean;
 }) {
   const [prompt, setPrompt] = useState(suggestion);
   const [result, setResult] = useState<string | null>(null);
@@ -358,7 +485,12 @@ function SpanPanel({
     setBusy(true);
     setError(null);
     try {
-      const response = await replay({ traceId, spanId: span.id, prompt });
+      const response = local
+        ? await new MockProvider().complete({
+            model: span.requestModel ?? span.responseModel ?? "unknown",
+            prompt,
+          })
+        : await replay({ traceId, spanId: span.id, prompt });
       setResult(response.text);
       setNote(
         `${response.note} ${response.provider} · ${response.model} · est. ${response.inputTokens}/${response.outputTokens} tokens`,
@@ -391,11 +523,7 @@ function SpanPanel({
       </div>
       {span.kind === "llm" ? (
         <div className="card" style={{ marginTop: 12 }}>
-          <span>replay this step</span>
-          <p className="muted">
-            The prompt below is sent to the server-configured provider. The public demo only runs
-            the mock provider, which calls no external model.
-          </p>
+          <span>{MOCK_REPLAY_LABEL}</span>
           <textarea
             aria-label="edited prompt"
             value={prompt}
@@ -419,7 +547,15 @@ function SpanPanel({
   );
 }
 
-function DiffView({ search, go }: { search: string; go: (href: string) => void }) {
+function DiffView({
+  search,
+  go,
+  signedIn,
+}: {
+  search: string;
+  go: (href: string) => void;
+  signedIn: boolean;
+}) {
   const params = new URLSearchParams(search);
   const left = params.get("left") ?? "";
   const right = params.get("right") ?? "";
@@ -427,6 +563,10 @@ function DiffView({ search, go }: { search: string; go: (href: string) => void }
   const [error, setError] = useState<string | null>(null);
 
   useEffect(() => {
+    if (!signedIn) {
+      setError("Diff requires a project key.");
+      return;
+    }
     if (!left || !right) {
       setError("Choose two traces to diff.");
       return;
@@ -434,7 +574,7 @@ function DiffView({ search, go }: { search: string; go: (href: string) => void }
     fetchDiff(left, right)
       .then(setDiff)
       .catch((reason: unknown) => setError(message(reason)));
-  }, [left, right]);
+  }, [left, right, signedIn]);
 
   if (error) return <p className="error">{error}</p>;
   if (!diff) return <p className="muted">Loading diff…</p>;
@@ -552,6 +692,24 @@ function navigate(
   if (event.metaKey || event.ctrlKey) return;
   event.preventDefault();
   go(href);
+}
+
+function filterSynthetic(q: string, status: string, model: string): TraceSummary[] {
+  const trace = SYNTHETIC.trace;
+  const query = q.trim().toLowerCase();
+  if (query) {
+    const hay = `${trace.name}\n${trace.agentName ?? ""}\n${trace.serviceName ?? ""}`.toLowerCase();
+    if (!hay.includes(query)) return [];
+  }
+  if (status !== "all" && trace.status !== status) return [];
+  const needle = model.trim().toLowerCase();
+  if (needle) {
+    const hit = SYNTHETIC.spans.some((span) =>
+      `${span.requestModel ?? ""}\n${span.responseModel ?? ""}`.toLowerCase().includes(needle),
+    );
+    if (!hit) return [];
+  }
+  return [trace];
 }
 
 function pretty(value: unknown): string {

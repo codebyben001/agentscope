@@ -1,6 +1,7 @@
 import {
   estimateTokens,
   HttpError,
+  MOCK_REPLAY_LABEL,
   type CompletionProvider,
   type CompletionRequest,
   type CompletionResult,
@@ -48,7 +49,7 @@ export class OpenAIProvider implements CompletionProvider {
       inputTokens: payload.usage?.prompt_tokens ?? estimateTokens(request.prompt),
       outputTokens: payload.usage?.completion_tokens ?? estimateTokens(text),
       mock: false,
-      note: "Completed with the server-configured OpenAI key. The browser did not supply a credential.",
+      note: `${MOCK_REPLAY_LABEL} Completed with the server-configured OpenAI key. The browser did not supply a credential.`,
     };
   }
 }
@@ -92,7 +93,7 @@ export class AnthropicProvider implements CompletionProvider {
       inputTokens: payload.usage?.input_tokens ?? estimateTokens(request.prompt),
       outputTokens: payload.usage?.output_tokens ?? estimateTokens(text),
       mock: false,
-      note: "Completed with the server-configured Anthropic key. The browser did not supply a credential.",
+      note: `${MOCK_REPLAY_LABEL} Completed with the server-configured Anthropic key. The browser did not supply a credential.`,
     };
   }
 }

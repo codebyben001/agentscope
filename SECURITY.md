@@ -6,15 +6,15 @@ Report a vulnerability through GitHub private vulnerability reporting on this re
 
 ## What this project stores
 
-Traces can contain prompts, completions, tool arguments, and retrieved documents. That is sensitive by default. Capture is opt-in per call (`captureContent: false` drops input and output). Attribute names that look like credentials are replaced with `[redacted]` before a row is written. The SDK does not put the ingest key in the JSON body. Server logs record ids and status, not prompts or the `Authorization` header.
+Traces can contain prompts, completions, tool arguments, and retrieved documents when capture is enabled. Capture is off unless `captureContent` is `true`. Attribute names that look like credentials are replaced with `[redacted]` before a row is written. The SDK does not put the ingest key in the JSON body. Server logs record ids and status, not prompts or the `Authorization` header.
 
 API keys are random (`ask_` plus 32 bytes) and stored as SHA-256. The create-key script prints the secret once. Treat a key like a password: it can write traces for its project.
 
 ## Demo mode
 
-The committed `wrangler.jsonc` sets `DEMO_MODE` to `true`. Unauthenticated reads return only the seeded example traces. Ingest requires a key, and a client cannot mark a row as demo or overwrite a demo row. Replay on the public demo uses the mock provider only. The mock does not call the network.
+The committed `wrangler.jsonc` sets `DEMO_MODE` to `true`. The public page shows one checked-in synthetic trace and does not read project rows. `GET /api/traces`, `GET /api/traces/:id`, `GET /api/diff`, and `POST /api/replay` require a project key and return only that project's rows. A client cannot mark a row as demo or overwrite the reserved synthetic id. Replay on the public page uses the mock provider. The mock does not call the network and does not rerun tools.
 
-`DEMO_MODE=false` lists every trace to anyone who can open the host. Use it only behind a network you control or behind Cloudflare Access. The UI shows a banner when this mode is on.
+`DEMO_MODE=false` still requires a project key for reads. It allows the configured replay provider when `REPLAY_ENABLED` is `true`. Use that only on a host you control.
 
 ## Replay
 

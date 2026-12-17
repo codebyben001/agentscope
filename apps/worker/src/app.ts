@@ -8,6 +8,7 @@ import {
   isTraceId,
   LIMITS,
   MemoryRateLimiter,
+  MOCK_REPLAY_LABEL,
   MockProvider,
   parseJson,
   parseNativeIngest,
@@ -22,19 +23,19 @@ import {
   type TraceDetail,
 } from "@agentscope/core";
 import { Hono } from "hono";
-import { clientAddress, securityHeaders } from "./headers.js";
+import { securityHeaders } from "./headers.js";
 import type { TraceStore } from "./sql-store.js";
 
 export interface AppConfig {
   demoMode: boolean;
   replayEnabled: boolean;
   replayProviderId: "mock" | "openai" | "anthropic";
+  deployedCommit: string;
   now?: () => number;
 }
 
 export interface AppDependencies {
   store: TraceStore;
-  fallback: TraceStore;
   config: AppConfig;
   providers: Record<string, CompletionProvider>;
   limiter?: MemoryRateLimiter;
@@ -65,15 +66,17 @@ export function createApp(deps: AppDependencies): Hono {
 
   app.get("/api/health", (c) => c.json({ ok: true }));
 
-  app.get("/api/meta", async (c) => {
-    const source = await probe(deps);
+  app.get("/api/meta", (c) => {
+    const provider = selectedProvider(deps, mock);
     return c.json({
       name: "agentscope",
       demoMode: deps.config.demoMode,
-      dataSource: source,
+      deployedCommit: deps.config.deployedCommit,
+      dataSource: deps.config.demoMode ? "synthetic" : "project",
       replay: {
-        provider: selectedProvider(deps, mock).id,
-        mock: selectedProvider(deps, mock).id === "mock",
+        provider: provider.id,
+        mock: provider.id === "mock",
+        label: MOCK_REPLAY_LABEL,
       },
       priceTable: {
         version: PRICE_TABLE_VERSION,
@@ -83,17 +86,17 @@ export function createApp(deps: AppDependencies): Hono {
   });
 
   app.get("/api/traces", async (c) => {
-    limit(limiter, "read", clientAddress(c.req.raw));
-    const demoOnly = deps.config.demoMode;
+    const project = await authenticate(c.req.raw, deps.store);
+    limit(limiter, "read", project.projectId);
     const q = optionalQuery(c.req.query("q"), LIMITS.maxQueryChars);
     const model = optionalQuery(c.req.query("model"), 128);
     const statusRaw = c.req.query("status");
     const status = statusRaw && statusRaw !== "all" ? parseStatus(statusRaw) : undefined;
     const limitParam = parseLimit(c.req.query("limit"));
     const cursor = c.req.query("cursor") ?? undefined;
-    const { value, source } = await read(deps, (store) =>
-      store.list({
-        demoOnly,
+    const value = await callStore(() =>
+      deps.store.list({
+        projectId: project.projectId,
         ...(q ? { q } : {}),
         ...(model ? { model } : {}),
         ...(status ? { status } : {}),
@@ -101,27 +104,29 @@ export function createApp(deps: AppDependencies): Hono {
         ...(cursor ? { cursor } : {}),
       }),
     );
-    return c.json({ ...value, dataSource: source });
+    return c.json(value);
   });
 
   app.get("/api/traces/:id", async (c) => {
-    limit(limiter, "read", clientAddress(c.req.raw));
+    const project = await authenticate(c.req.raw, deps.store);
+    limit(limiter, "read", project.projectId);
     const id = c.req.param("id").toLowerCase();
     if (!isTraceId(id)) throw new HttpError(400, "invalid trace id");
-    const { value, source } = await read(deps, (store) => store.get(id, deps.config.demoMode));
+    const value = await callStore(() => deps.store.get(id, project.projectId));
     if (!value) throw new HttpError(404, "trace not found");
-    return c.json({ ...value, suggest: suggestMap(value), dataSource: source });
+    return c.json({ ...value, suggest: suggestMap(value) });
   });
 
   app.get("/api/diff", async (c) => {
-    limit(limiter, "read", clientAddress(c.req.raw));
+    const project = await authenticate(c.req.raw, deps.store);
+    limit(limiter, "read", project.projectId);
     const leftId = (c.req.query("left") ?? "").toLowerCase();
     const rightId = (c.req.query("right") ?? "").toLowerCase();
     if (!isTraceId(leftId) || !isTraceId(rightId)) throw new HttpError(400, "invalid trace id");
     if (leftId === rightId) throw new HttpError(400, "pick two different traces");
-    const { value } = await read(deps, async (store) => {
-      const left = await store.get(leftId, deps.config.demoMode);
-      const right = await store.get(rightId, deps.config.demoMode);
+    const value = await callStore(async () => {
+      const left = await deps.store.get(leftId, project.projectId);
+      const right = await deps.store.get(rightId, project.projectId);
       if (!left || !right) return null;
       return buildDiff(left, right);
     });
@@ -130,10 +135,11 @@ export function createApp(deps: AppDependencies): Hono {
   });
 
   app.post("/api/replay", async (c) => {
-    limit(limiter, "replay", clientAddress(c.req.raw));
+    const project = await authenticate(c.req.raw, deps.store);
+    limit(limiter, "replay", project.projectId);
     const body = await readJson(c.req.raw);
     const command = parseReplayCommand(body);
-    const { value } = await read(deps, (store) => store.get(command.traceId, deps.config.demoMode));
+    const value = await callStore(() => deps.store.get(command.traceId, project.projectId));
     if (!value) throw new HttpError(404, "trace not found");
     const span = value.spans.find((entry) => entry.id === command.spanId);
     if (!span) throw new HttpError(404, "span not found");
@@ -233,13 +239,9 @@ function limit(limiter: MemoryRateLimiter, rule: "read" | "replay" | "ingest", i
   if (!decision.ok) throw new RateLimitError(decision.retryAfterSec);
 }
 
-async function read<T>(
-  deps: AppDependencies,
-  fn: (store: TraceStore) => Promise<T>,
-): Promise<{ value: T; source: "database" | "embedded" }> {
+async function callStore<T>(fn: () => Promise<T>): Promise<T> {
   try {
-    await deps.store.ensureDemo();
-    return { value: await fn(deps.store), source: "database" };
+    return await fn();
   } catch (error) {
     if (isHttpError(error)) throw error;
     console.error(
@@ -249,18 +251,7 @@ async function read<T>(
         name: error instanceof Error ? error.name : "Error",
       }),
     );
-    await deps.fallback.ensureDemo();
-    return { value: await fn(deps.fallback), source: "embedded" };
-  }
-}
-
-async function probe(deps: AppDependencies): Promise<"database" | "embedded"> {
-  try {
-    await deps.store.ensureDemo();
-    return "database";
-  } catch (error) {
-    if (isHttpError(error)) throw error;
-    return "embedded";
+    throw new HttpError(503, "store unavailable");
   }
 }
 

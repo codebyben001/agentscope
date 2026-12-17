@@ -32,13 +32,13 @@ export function instrumentAnthropic<T extends AnthropicLike>(
           typeof body.temperature === "number" ? body.temperature : null,
         "gen_ai.request.max_tokens": typeof body.max_tokens === "number" ? body.max_tokens : null,
       }),
-      ...(options.captureContent === false
-        ? {}
-        : { input: { system: body.system, messages: body.messages } }),
+      ...(options.captureContent === true
+        ? { input: { system: body.system, messages: body.messages } }
+        : {}),
     };
     return options.parent.withSpan(`chat ${model}`, spanOptions, async (span) => {
       const result = await original(body, requestOptions);
-      recordMessage(span, result, options.captureContent !== false);
+      recordMessage(span, result, options.captureContent === true);
       return result;
     });
   };

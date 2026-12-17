@@ -26,6 +26,7 @@
     "DEMO_MODE": "true",
     "REPLAY_PROVIDER": "mock",
     "REPLAY_ENABLED": "false",
+    "DEPLOYED_COMMIT": "local",
   },
   // database_id is intentionally omitted. `scripts/setup.mjs` creates the D1
   // database named "agentscope", writes the id into gitignored wrangler.deploy.jsonc,

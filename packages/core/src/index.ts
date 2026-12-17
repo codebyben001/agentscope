@@ -44,6 +44,14 @@ export type {
 } from "./replay.js";
 export { prepareTrace, escapeLike, encodeCursor, decodeCursor } from "./prepare.js";
 export type { PreparedSpan, PreparedTrace } from "./prepare.js";
-export { demoTraces, isReservedDemoTraceId } from "./demo.js";
+export {
+  demoTraces,
+  isReservedDemoTraceId,
+  syntheticTrace,
+  syntheticTraceView,
+  syntheticFixtureReport,
+  SYNTHETIC_TRACE_ID,
+  MOCK_REPLAY_LABEL,
+} from "./demo.js";
 export { MemoryRateLimiter } from "./rate-limit.js";
 export type { RateDecision } from "./rate-limit.js";

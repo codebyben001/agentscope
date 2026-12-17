@@ -126,7 +126,7 @@ export class AgentScope {
     this.serviceName = options.serviceName;
     this.agentName = options.agentName;
     this.fetchImpl = options.fetch ?? fetch;
-    this.captureContent = options.captureContent ?? true;
+    this.captureContent = options.captureContent ?? false;
     this.onError = options.onError;
   }
 

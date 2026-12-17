@@ -1,3 +1,4 @@
+import { MOCK_REPLAY_LABEL } from "./demo.js";
 import { HttpError } from "./errors.js";
 import { LIMITS } from "./limits.js";
 import { z } from "zod";
@@ -75,7 +76,7 @@ export class MockProvider implements CompletionProvider {
       inputTokens: estimateTokens(`${request.system ?? ""}\n${request.prompt}`),
       outputTokens: estimateTokens(text),
       mock: true,
-      note: "Mock provider. No external model was called.",
+      note: MOCK_REPLAY_LABEL,
     };
   }
 }

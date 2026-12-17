@@ -31,13 +31,13 @@ export function instrumentOpenAI<T extends OpenAILike>(client: T, options: Instr
         "gen_ai.request.max_tokens": numberOrNull(body.max_tokens ?? body.max_completion_tokens),
         "gen_ai.request.stream": body.stream === true ? true : null,
       }),
-      ...(options.captureContent === false ? {} : { input: body.messages }),
+      ...(options.captureContent === true ? { input: body.messages } : {}),
     };
     const span = options.parent.startSpan(`chat ${model}`, spanOptions);
     try {
       const result = await original(body, requestOptions);
       if (isAsyncIterable(result)) return wrapIterator(result, span);
-      recordChatCompletion(span, result, options.captureContent !== false);
+      recordChatCompletion(span, result, options.captureContent === true);
       span.end();
       return result;
     } catch (error) {

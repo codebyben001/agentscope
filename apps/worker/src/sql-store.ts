@@ -24,7 +24,7 @@ export interface ApiKeyRecord {
 }
 
 export interface ListQuery {
-  demoOnly: boolean;
+  projectId: string;
   q?: string;
   status?: RunStatus;
   model?: string;
@@ -41,7 +41,7 @@ export interface TraceStore {
   ingest(projectId: string, traces: NormalizedTrace[], demo: boolean): Promise<void>;
   ensureDemo(): Promise<void>;
   list(query: ListQuery): Promise<ListResult>;
-  get(id: string, demoOnly: boolean): Promise<TraceDetail | null>;
+  get(id: string, projectId: string): Promise<TraceDetail | null>;
   insertApiKey(input: {
     id: string;
     projectId: string;
@@ -179,9 +179,8 @@ export class SqlTraceStore implements TraceStore {
   }
 
   async list(query: ListQuery): Promise<ListResult> {
-    const where: string[] = [];
-    const params: unknown[] = [];
-    if (query.demoOnly) where.push("demo = 1");
+    const where: string[] = ["project_id = ?"];
+    const params: unknown[] = [query.projectId];
     if (query.status) {
       where.push("status = ?");
       params.push(query.status);
@@ -216,10 +215,10 @@ export class SqlTraceStore implements TraceStore {
     return { traces: page.map(toSummary), nextCursor };
   }
 
-  async get(id: string, demoOnly: boolean): Promise<TraceDetail | null> {
+  async get(id: string, projectId: string): Promise<TraceDetail | null> {
     const trace = await this.sql.first<TraceRow>(
-      `SELECT * FROM traces WHERE id = ? ${demoOnly ? "AND demo = 1" : ""}`,
-      [id],
+      "SELECT * FROM traces WHERE id = ? AND project_id = ?",
+      [id, projectId],
     );
     if (!trace) return null;
     const spans = await this.sql.all<SpanRow>(

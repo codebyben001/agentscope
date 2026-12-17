@@ -71,14 +71,15 @@ export interface TraceDetail {
   spans: SpanPublic[];
   breakdown: Breakdown;
   suggest: Record<string, string>;
-  dataSource: "database" | "embedded";
+  dataSource: "database" | "embedded" | "synthetic";
 }
 
 export interface Meta {
   name: string;
   demoMode: boolean;
-  dataSource: "database" | "embedded";
-  replay: { provider: string; mock: boolean };
+  deployedCommit: string;
+  dataSource: "synthetic" | "project" | "database" | "embedded";
+  replay: { provider: string; mock: boolean; label: string };
   priceTable: { version: string; note: string };
 }
 
@@ -116,8 +117,20 @@ export interface ReplayResult {
   note: string;
 }
 
+let apiKey = "";
+
+export function setApiKey(value: string): void {
+  apiKey = value.trim();
+}
+
+function authHeaders(extra?: HeadersInit): Headers {
+  const headers = new Headers(extra);
+  if (apiKey) headers.set("authorization", `Bearer ${apiKey}`);
+  return headers;
+}
+
 async function getJson<T>(path: string): Promise<T> {
-  const response = await fetch(path);
+  const response = await fetch(path, { headers: authHeaders() });
   if (!response.ok) throw new Error(await errorText(response));
   return (await response.json()) as T;
 }
@@ -154,7 +167,7 @@ export async function replay(input: {
 }): Promise<ReplayResult> {
   const response = await fetch("/api/replay", {
     method: "POST",
-    headers: { "content-type": "application/json" },
+    headers: authHeaders({ "content-type": "application/json" }),
     body: JSON.stringify(input),
   });
   if (!response.ok) throw new Error(await errorText(response));

@@ -1,8 +1,7 @@
 import { MockProvider, MemoryRateLimiter } from "@agentscope/core";
 import { createApp, type AppConfig } from "./app.js";
 import { securityHeaders } from "./headers.js";
-import { MemoryTraceStore } from "./memory-store.js";
-import { MemoryPayloadStore, R2PayloadStore } from "./payloads.js";
+import { R2PayloadStore } from "./payloads.js";
 import { AnthropicProvider, OpenAIProvider } from "./providers.js";
 import { d1Sql } from "./sql.js";
 import { SqlTraceStore } from "./sql-store.js";
@@ -20,6 +19,7 @@ function appFor(env: Env) {
     demoMode: String(env.DEMO_MODE) !== "false",
     replayEnabled: String(env.REPLAY_ENABLED) === "true",
     replayProviderId: parseProvider(env.REPLAY_PROVIDER),
+    deployedCommit: env.DEPLOYED_COMMIT,
   };
   const providers: Record<string, MockProvider | OpenAIProvider | AnthropicProvider> = {
     mock: new MockProvider(),
@@ -29,7 +29,6 @@ function appFor(env: Env) {
     providers.anthropic = new AnthropicProvider(secrets.ANTHROPIC_API_KEY);
   return createApp({
     store: new SqlTraceStore(d1Sql(env.DB), new R2PayloadStore(env.PAYLOADS)),
-    fallback: new MemoryTraceStore(new MemoryPayloadStore()),
     config,
     providers,
     limiter,

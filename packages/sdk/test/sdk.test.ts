@@ -51,6 +51,8 @@ describe("sdk", () => {
     );
     expect(text).toBe("replacement shipped");
     expect(JSON.stringify(body)).not.toContain("ask_");
+    expect(JSON.stringify(body)).not.toContain("Order 1042");
+    expect(JSON.stringify(body)).not.toContain("replacement shipped");
     const chat = body?.traces[0]?.spans.find((span) => span.kind === "llm");
     expect(chat).toMatchObject({
       provider: "openai",

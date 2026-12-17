@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import { demoTraces, payloadKey, sha256Hex } from "@agentscope/core";
+import { DEMO_PROJECT_ID, demoTraces, payloadKey, sha256Hex } from "@agentscope/core";
 import { MemoryPayloadStore } from "../src/payloads.js";
 import type { Sql } from "../src/sql.js";
 import { SqlTraceStore } from "../src/sql-store.js";
@@ -40,12 +40,19 @@ describe("sql store", () => {
     const payloads = new MemoryPayloadStore();
     const store = new SqlTraceStore(sqlite(), payloads);
     await store.ensureDemo();
-    const listed = await store.list({ demoOnly: true, limit: 10 });
-    expect(listed.traces).toHaveLength(4);
-    const support = listed.traces.find((trace) => trace.id.startsWith("1111"));
-    expect(support?.costMicroUsd).toBe(192);
-    const detail = await store.get("11111111111111111111111111111111", true);
-    expect(detail?.spans.find((span) => span.kind === "llm")?.inputTokens).toBe(800);
+    const listed = await store.list({ projectId: DEMO_PROJECT_ID, limit: 10 });
+    expect(listed.traces).toHaveLength(1);
+    expect(listed.traces[0]).toMatchObject({
+      name: "Synthetic: replacement diverged into a refund",
+      status: "error",
+      costMicroUsd: 84,
+      inputTokens: 280,
+      outputTokens: 70,
+    });
+    const detail = await store.get(listed.traces[0]!.id, DEMO_PROJECT_ID);
+    expect(
+      detail?.spans.find((span) => span.attributes["agentscope.diverged"] === true)?.toolName,
+    ).toBe("issue_refund");
 
     const hash = await sha256Hex(`ask_${"f".repeat(40)}`);
     await store.insertApiKey({
@@ -105,9 +112,9 @@ describe("sql store", () => {
       "input",
     );
     expect(await payloads.get(key)).toContain(big.slice(0, 20));
-    const hidden = await store.get("dddddddddddddddddddddddddddddddd", true);
+    const hidden = await store.get("dddddddddddddddddddddddddddddddd", "proj_other");
     expect(hidden).toBeNull();
-    const visible = await store.get("dddddddddddddddddddddddddddddddd", false);
+    const visible = await store.get("dddddddddddddddddddddddddddddddd", "proj_sql");
     expect((visible?.spans[0]?.input as { text: string }).text).toBe(big);
 
     await store.ingest(
@@ -149,7 +156,7 @@ describe("sql store", () => {
       ],
       false,
     );
-    const again = await store.get("dddddddddddddddddddddddddddddddd", false);
+    const again = await store.get("dddddddddddddddddddddddddddddddd", "proj_sql");
     expect(again?.trace.inputTokens).toBe(12);
     await expect(store.ingest("proj_sql", demoTraces().slice(0, 1), false)).rejects.toThrow(
       /read-only/,
@@ -208,7 +215,7 @@ describe("sql store", () => {
       false,
     );
     await store.ingest("proj_sql", [{ ...body, spans: [span("eeeeeeeeeeeeeeee", 10)] }], false);
-    const detail = await store.get("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", false);
+    const detail = await store.get("eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee", "proj_sql");
     expect(detail?.spans).toHaveLength(1);
     expect(detail?.trace.inputTokens).toBe(10);
   });
@@ -216,9 +223,11 @@ describe("sql store", () => {
   it("escapes like filters", async () => {
     const store = new SqlTraceStore(sqlite(), new MemoryPayloadStore());
     await store.ensureDemo();
-    const wild = await store.list({ demoOnly: true, q: "%", limit: 10 });
+    const wild = await store.list({ projectId: DEMO_PROJECT_ID, q: "%", limit: 10 });
     expect(wild.traces).toEqual([]);
-    const found = await store.list({ demoOnly: true, q: "invoice", limit: 10 });
-    expect(found.traces).toHaveLength(2);
+    const found = await store.list({ projectId: DEMO_PROJECT_ID, q: "refund", limit: 10 });
+    expect(found.traces).toHaveLength(1);
+    const other = await store.list({ projectId: "proj_sql", q: "refund", limit: 10 });
+    expect(other.traces).toEqual([]);
   });
 });

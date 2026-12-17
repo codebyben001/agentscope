@@ -79,7 +79,7 @@ export class MemoryTraceStore implements TraceStore {
     const needle = query.q?.toLowerCase();
     const modelNeedle = query.model?.toLowerCase();
     const filtered = [...this.traces.values()]
-      .filter((trace) => (query.demoOnly ? trace.demo : true))
+      .filter((trace) => trace.projectId === query.projectId)
       .filter((trace) => (query.status ? trace.summary.status === query.status : true))
       .filter((trace) => {
         if (!needle) return true;
@@ -121,10 +121,9 @@ export class MemoryTraceStore implements TraceStore {
     };
   }
 
-  async get(id: string, demoOnly: boolean): Promise<TraceDetail | null> {
+  async get(id: string, projectId: string): Promise<TraceDetail | null> {
     const trace = this.traces.get(id);
-    if (!trace) return null;
-    if (demoOnly && !trace.demo) return null;
+    if (!trace || trace.projectId !== projectId) return null;
     return { trace: trace.summary, spans: trace.spans, breakdown: breakdownOf(trace.spans) };
   }
 

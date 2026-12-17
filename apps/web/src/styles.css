@@ -271,9 +271,13 @@ tr.click:hover {
   width: 100%;
   text-align: left;
 }
-.span-row.selected {
+.span-row.selected,
+.span-row.diverged {
   border-color: var(--accent);
   background: var(--accent-dim);
+}
+.span-row.diverged {
+  border-color: var(--err);
 }
 .track {
   position: relative;

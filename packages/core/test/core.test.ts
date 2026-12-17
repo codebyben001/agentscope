@@ -1,6 +1,9 @@
+import { readFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { estimateCost, lookupModelPrice } from "../src/cost.js";
-import { demoTraces } from "../src/demo.js";
+import { demoTraces, MOCK_REPLAY_LABEL, syntheticFixtureReport } from "../src/demo.js";
+import { MockProvider } from "../src/replay.js";
 import { prepareTrace } from "../src/prepare.js";
 import { diffLines, suggestPrompt } from "../src/diff.js";
 import { parseNativeIngest } from "../src/native.js";
@@ -62,26 +65,44 @@ describe("cost estimates", () => {
   });
 });
 
-describe("demo traces", () => {
-  it("prepares labeled example runs with stable estimates", () => {
-    const prepared = demoTraces().map((trace) => prepareTrace(trace));
-    const byId = new Map(prepared.map((trace) => [trace.summary.id, trace.summary]));
-    expect(byId.get("11111111111111111111111111111111")).toMatchObject({
-      name: "Example: support triage",
-      status: "ok",
-      costMicroUsd: 192,
-      costComplete: true,
-      inputTokens: 800,
-      outputTokens: 120,
-    });
-    expect(byId.get("22222222222222222222222222222222")).toMatchObject({
+describe("synthetic trace", () => {
+  it("is the only checked-in public trace and shows the divergence", () => {
+    expect(demoTraces()).toHaveLength(1);
+    const prepared = prepareTrace(demoTraces()[0]!);
+    expect(prepared.summary).toMatchObject({
+      id: "d17e0000d17e0000d17e0000d17e0000",
+      name: "Synthetic: replacement diverged into a refund",
       status: "error",
-      costMicroUsd: 2710,
-      inputTokens: 1300,
-      outputTokens: 300,
+      costMicroUsd: 84,
+      costComplete: true,
+      inputTokens: 280,
+      outputTokens: 70,
     });
-    expect(byId.get("33333333333333333333333333333333")?.costMicroUsd).toBe(93);
-    expect(byId.get("44444444444444444444444444444444")?.costMicroUsd).toBe(168);
+    const diverged = demoTraces()[0]?.spans.find(
+      (span) => span.attributes["agentscope.diverged"] === true,
+    );
+    expect(diverged?.toolName).toBe("issue_refund");
+    expect(diverged?.errorMessage).toContain("ship_replacement");
+  });
+
+  it("prints a stable fixture report", () => {
+    const report = syntheticFixtureReport();
+    expect(report).toBe(
+      [
+        "traceId: d17e0000d17e0000d17e0000d17e0000",
+        "name: Synthetic: replacement diverged into a refund",
+        "status: error",
+        "diverged: issue_refund",
+        "planned: ship_replacement",
+        "spans: 5",
+        "path: /traces/d17e0000d17e0000d17e0000d17e0000",
+        "",
+      ].join("\n"),
+    );
+    expect(readFileSync("README.md", "utf8")).toContain(report.trimEnd());
+    const printed = spawnSync("node", ["scripts/fixture.mjs"], { encoding: "utf8" });
+    expect(printed.status).toBe(0);
+    expect(printed.stdout).toBe(report);
   });
 });
 
@@ -247,11 +268,13 @@ describe("diff, replay, redact, limiter", () => {
     ).toBe("Order 1042 arrived damaged.");
   });
 
-  it("builds a deterministic mock completion", () => {
+  it("builds a deterministic mock completion", async () => {
     const text = mockCompletion({ model: "gpt-4o-mini", prompt: "edited" });
     expect(text).toContain("[mock:gpt-4o-mini]");
     expect(text).toContain("edited");
     expect(text).toContain("No external model was called");
+    const result = await new MockProvider().complete({ model: "gpt-4o-mini", prompt: "edited" });
+    expect(result.note).toBe(MOCK_REPLAY_LABEL);
   });
 
   it("rejects replay bodies that try to pass a provider or key", () => {
