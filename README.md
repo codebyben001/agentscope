@@ -138,7 +138,7 @@ Protobuf (`application/x-protobuf`) is rejected with 415. The native `POST /api/
 
 The Worker name is `agentscope`. The route is the custom domain `agentscope.codebyben.dev`. Resource ids are not committed. `scripts/setup.mjs` creates the D1 database named `agentscope` and the R2 bucket `agentscope-payloads`, writes the database id into gitignored `wrangler.deploy.jsonc`, and applies `migrations/`.
 
-GitHub Actions deploys on push to `main` with `cloudflare/wrangler-action` when `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set. The deploy command passes `DEPLOYED_COMMIT` as the git SHA, which `GET /api/meta` returns in `deployedCommit`. If either secret is missing, the job fails. CI runs lint, format, types, tests, and the web build on every push and pull request.
+Workers Builds publishes main. `GET /api/meta` returns the deployed git SHA in `deployedCommit`. CI runs lint, format, types, tests, and the web build on every push and pull request.
 
 `DEMO_MODE` defaults to `true`. In that mode the browser shows the synthetic trace and replay stays on the mock provider. Set `DEMO_MODE` to `false` only on a host where every API key holder should use the configured replay provider. See [SECURITY.md](SECURITY.md).
 
