@@ -2,7 +2,7 @@
 
 ## In the release path
 
-This tool has one job on the [release path](https://codebyben.dev/path): Show the tool call that diverged. Before it: Foundry stops when review rejects required text. After it: TraceCanvas reviews the contract change. The samples are scripted. No live model was scored. The combined command is `node catalog/release-path.mjs` in the codebyben.dev repository.
+This tool has one job on the [release path](https://codebyben.dev/path): Show the diverged write. Before it: Foundry stops when review rejects required text. After it: PlugKit reads what the tool actually returns. The samples are scripted. No live model was scored. The combined command is `node catalog/release-path.mjs` in the codebyben.dev repository.
 
 AgentScope records an agent run as a trace: model calls, tool calls, retrieval, and nested agents, with tokens, an estimated cost, and latency. You can open one run as a waterfall, diff two runs from the same project, and replay a single model step.
 
