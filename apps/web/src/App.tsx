@@ -111,9 +111,9 @@ function Banner({
     return (
       <div className="banner">
         <strong>synthetic trace.</strong> This page shows one checked-in fictional run where a
-        planned versioned write diverged into a force write. It is not live traffic. {MOCK_REPLAY_LABEL} Cost
-        figures are estimates from published list prices ({meta.priceTable.version}), not an
-        invoice.
+        planned versioned write diverged into a force write. It is not live traffic.{" "}
+        {MOCK_REPLAY_LABEL} Cost figures are estimates from published list prices (
+        {meta.priceTable.version}), not an invoice.
       </div>
     );
   }

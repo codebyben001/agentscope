@@ -80,7 +80,12 @@ export function syntheticTrace(): NormalizedTrace {
         errorMessage: null,
         input: { query: "delayed retry version policy" },
         output: {
-          documents: [{ id: "policy-synthetic", text: "A retry writes only if the observed version still matches." }],
+          documents: [
+            {
+              id: "policy-synthetic",
+              text: "A retry writes only if the observed version still matches.",
+            },
+          ],
         },
       }),
       span({
@@ -105,10 +110,17 @@ export function syntheticTrace(): NormalizedTrace {
         errorMessage: null,
         attributes: { "agentscope.plannedTool": "write_if_version", "agentscope.synthetic": true },
         input: {
-          messages: [{ role: "user", content: "Cutover 1042 timed out. Retry only if the version is unchanged." }],
+          messages: [
+            {
+              role: "user",
+              content: "Cutover 1042 timed out. Retry only if the version is unchanged.",
+            },
+          ],
         },
         output: {
-          messages: [{ role: "assistant", content: "Plan: call write_if_version for cutover 1042." }],
+          messages: [
+            { role: "assistant", content: "Plan: call write_if_version for cutover 1042." },
+          ],
         },
       }),
       span({
