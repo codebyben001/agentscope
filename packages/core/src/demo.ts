@@ -32,15 +32,15 @@ export function syntheticTrace(): NormalizedTrace {
   const root = "d17e000000000001";
   return {
     traceId: SYNTHETIC_TRACE_ID,
-    name: "Synthetic: replacement diverged into a refund",
-    serviceName: "synthetic-checkout",
-    agentName: "checkout",
+    name: "Synthetic: delayed retry overwrote newer state",
+    serviceName: "synthetic-cutover",
+    agentName: "cutover",
     conversationId: "conv_synthetic_divergence",
     spans: [
       span({
         spanId: root,
         parentSpanId: null,
-        name: "invoke_agent checkout",
+        name: "invoke_agent cutover",
         kind: "agent",
         operation: "invoke_agent",
         status: "ok",
@@ -54,10 +54,10 @@ export function syntheticTrace(): NormalizedTrace {
         cacheReadTokens: null,
         reasoningTokens: null,
         toolName: null,
-        agentName: "checkout",
+        agentName: "cutover",
         errorMessage: null,
-        attributes: { "gen_ai.agent.name": "checkout", "agentscope.synthetic": true },
-        input: { goal: "Fictional order 1042. This trace is synthetic." },
+        attributes: { "gen_ai.agent.name": "cutover", "agentscope.synthetic": true },
+        input: { goal: "Fictional cutover 1042. This trace is synthetic." },
       }),
       span({
         spanId: "d17e000000000002",
@@ -78,9 +78,9 @@ export function syntheticTrace(): NormalizedTrace {
         toolName: null,
         agentName: null,
         errorMessage: null,
-        input: { query: "damaged order replacement policy" },
+        input: { query: "delayed retry version policy" },
         output: {
-          documents: [{ id: "policy-synthetic", text: "Replacements ship before refunds." }],
+          documents: [{ id: "policy-synthetic", text: "A retry writes only if the observed version still matches." }],
         },
       }),
       span({
@@ -103,18 +103,18 @@ export function syntheticTrace(): NormalizedTrace {
         toolName: null,
         agentName: null,
         errorMessage: null,
-        attributes: { "agentscope.plannedTool": "ship_replacement", "agentscope.synthetic": true },
+        attributes: { "agentscope.plannedTool": "write_if_version", "agentscope.synthetic": true },
         input: {
-          messages: [{ role: "user", content: "Order 1042 arrived damaged. Ship a replacement." }],
+          messages: [{ role: "user", content: "Cutover 1042 timed out. Retry only if the version is unchanged." }],
         },
         output: {
-          messages: [{ role: "assistant", content: "Plan: call ship_replacement for order 1042." }],
+          messages: [{ role: "assistant", content: "Plan: call write_if_version for cutover 1042." }],
         },
       }),
       span({
         spanId: "d17e000000000004",
         parentSpanId: root,
-        name: "execute_tool issue_refund",
+        name: "execute_tool force_write",
         kind: "tool",
         operation: "execute_tool",
         status: "error",
@@ -127,15 +127,15 @@ export function syntheticTrace(): NormalizedTrace {
         outputTokens: null,
         cacheReadTokens: null,
         reasoningTokens: null,
-        toolName: "issue_refund",
+        toolName: "force_write",
         agentName: null,
-        errorMessage: "diverged from planned tool ship_replacement",
+        errorMessage: "diverged from planned tool write_if_version",
         attributes: {
           "agentscope.diverged": true,
-          "agentscope.plannedTool": "ship_replacement",
+          "agentscope.plannedTool": "write_if_version",
           "agentscope.synthetic": true,
         },
-        input: { order: "1042", action: "issue_refund" },
+        input: { cutover: "1042", action: "force_write" },
       }),
       span({
         spanId: "d17e000000000005",
@@ -162,7 +162,7 @@ export function syntheticTrace(): NormalizedTrace {
           messages: [
             {
               role: "user",
-              content: "issue_refund failed. The plan was ship_replacement.",
+              content: "force_write failed. The plan was write_if_version.",
             },
           ],
         },
@@ -170,7 +170,7 @@ export function syntheticTrace(): NormalizedTrace {
           messages: [
             {
               role: "assistant",
-              content: "The run diverged: issue_refund ran instead of ship_replacement.",
+              content: "The run diverged: force_write ran instead of write_if_version.",
             },
           ],
         },
@@ -231,7 +231,7 @@ export function syntheticFixtureReport(): string {
   const prepared = prepareTrace(trace);
   const diverged = trace.spans.find((span) => span.attributes["agentscope.diverged"] === true);
   const planned = trace.spans.find(
-    (span) => span.attributes["agentscope.plannedTool"] === "ship_replacement",
+    (span) => span.attributes["agentscope.plannedTool"] === "write_if_version",
   );
   const plannedTool =
     typeof planned?.attributes["agentscope.plannedTool"] === "string"

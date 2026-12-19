@@ -43,7 +43,7 @@ describe("sql store", () => {
     const listed = await store.list({ projectId: DEMO_PROJECT_ID, limit: 10 });
     expect(listed.traces).toHaveLength(1);
     expect(listed.traces[0]).toMatchObject({
-      name: "Synthetic: replacement diverged into a refund",
+      name: "Synthetic: delayed retry overwrote newer state",
       status: "error",
       costMicroUsd: 84,
       inputTokens: 280,
@@ -52,7 +52,7 @@ describe("sql store", () => {
     const detail = await store.get(listed.traces[0]!.id, DEMO_PROJECT_ID);
     expect(
       detail?.spans.find((span) => span.attributes["agentscope.diverged"] === true)?.toolName,
-    ).toBe("issue_refund");
+    ).toBe("force_write");
 
     const hash = await sha256Hex(`ask_${"f".repeat(40)}`);
     await store.insertApiKey({
@@ -225,7 +225,7 @@ describe("sql store", () => {
     await store.ensureDemo();
     const wild = await store.list({ projectId: DEMO_PROJECT_ID, q: "%", limit: 10 });
     expect(wild.traces).toEqual([]);
-    const found = await store.list({ projectId: DEMO_PROJECT_ID, q: "refund", limit: 10 });
+    const found = await store.list({ projectId: DEMO_PROJECT_ID, q: "retry", limit: 10 });
     expect(found.traces).toHaveLength(1);
     const other = await store.list({ projectId: "proj_sql", q: "refund", limit: 10 });
     expect(other.traces).toEqual([]);

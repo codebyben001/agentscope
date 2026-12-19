@@ -71,7 +71,7 @@ describe("synthetic trace", () => {
     const prepared = prepareTrace(demoTraces()[0]!);
     expect(prepared.summary).toMatchObject({
       id: "d17e0000d17e0000d17e0000d17e0000",
-      name: "Synthetic: replacement diverged into a refund",
+      name: "Synthetic: delayed retry overwrote newer state",
       status: "error",
       costMicroUsd: 84,
       costComplete: true,
@@ -81,8 +81,8 @@ describe("synthetic trace", () => {
     const diverged = demoTraces()[0]?.spans.find(
       (span) => span.attributes["agentscope.diverged"] === true,
     );
-    expect(diverged?.toolName).toBe("issue_refund");
-    expect(diverged?.errorMessage).toContain("ship_replacement");
+    expect(diverged?.toolName).toBe("force_write");
+    expect(diverged?.errorMessage).toContain("write_if_version");
   });
 
   it("prints a stable fixture report", () => {
@@ -90,10 +90,10 @@ describe("synthetic trace", () => {
     expect(report).toBe(
       [
         "traceId: d17e0000d17e0000d17e0000d17e0000",
-        "name: Synthetic: replacement diverged into a refund",
+        "name: Synthetic: delayed retry overwrote newer state",
         "status: error",
-        "diverged: issue_refund",
-        "planned: ship_replacement",
+        "diverged: force_write",
+        "planned: write_if_version",
         "spans: 5",
         "path: /traces/d17e0000d17e0000d17e0000d17e0000",
         "",

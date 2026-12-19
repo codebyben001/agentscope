@@ -6,7 +6,7 @@ The SDK and the Worker are what you run yourself. D1 holds trace metadata. R2 ho
 
 ## Scope
 
-The public page reads only the checked-in synthetic trace at `/traces/d17e0000d17e0000d17e0000d17e0000`. That run plans `ship_replacement` and then diverges by calling `issue_refund`, which fails. Nothing else is shown without a project key.
+The public page reads only the checked-in synthetic trace at `/traces/d17e0000d17e0000d17e0000d17e0000`. That run plans `write_if_version` and then diverges by calling `force_write`, which fails. Nothing else is shown without a project key.
 
 `GET /api/traces`, `GET /api/traces/:id`, `GET /api/diff`, and `POST /api/replay` require a bearer project key from `scripts/create-key.mjs`. Each key sees only its own project. A trace from another project is a 404 on read, diff, and replay. Ingest uses the same key and the same project boundary.
 
@@ -54,10 +54,10 @@ pnpm fixture
 
 ```
 traceId: d17e0000d17e0000d17e0000d17e0000
-name: Synthetic: replacement diverged into a refund
+name: Synthetic: delayed retry overwrote newer state
 status: error
-diverged: issue_refund
-planned: ship_replacement
+diverged: force_write
+planned: write_if_version
 spans: 5
 path: /traces/d17e0000d17e0000d17e0000d17e0000
 ```

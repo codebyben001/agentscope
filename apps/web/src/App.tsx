@@ -111,7 +111,7 @@ function Banner({
     return (
       <div className="banner">
         <strong>synthetic trace.</strong> This page shows one checked-in fictional run where a
-        planned replacement diverged into a refund. It is not live traffic. {MOCK_REPLAY_LABEL} Cost
+        planned versioned write diverged into a force write. It is not live traffic. {MOCK_REPLAY_LABEL} Cost
         figures are estimates from published list prices ({meta.priceTable.version}), not an
         invoice.
       </div>
