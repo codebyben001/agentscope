@@ -29,6 +29,6 @@ pnpm build
 
 ## Pull requests
 
-Run the same commands CI runs. CI is `.github/workflows/ci.yml`. The deploy workflow does not run on pull requests. If you change `wrangler.jsonc` bindings, run `pnpm typecheck` so the generated types match.
+Run the same commands CI runs. CI is `.github/workflows/ci.yml`. Workers Builds publishes main. If you change `wrangler.jsonc` bindings, run `pnpm typecheck` so the generated types match.
 
 If you change the price table, change `PRICE_TABLE_VERSION` and the comment that says which public page the numbers came from. Unknown models should stay unpriced.
