@@ -62,7 +62,7 @@ export function App() {
         </a>
         <nav>
           <a href="https://codebyben.dev">codebyben.dev</a>
-          <a href="https://github.com/benslamahassen/agentscope">GitHub</a>
+          <a href="https://github.com/codebyben001/agentscope">GitHub</a>
         </nav>
       </header>
       <main>
@@ -87,8 +87,8 @@ export function App() {
         <span>
           <a href="https://codebyben.dev">codebyben.dev</a>
           {" · "}
-          <a href="https://github.com/benslamahassen/agentscope">
-            github.com/benslamahassen/agentscope
+          <a href="https://github.com/codebyben001/agentscope">
+            github.com/codebyben001/agentscope
           </a>
         </span>
       </footer>
