@@ -4,6 +4,8 @@
 
 This tool has one job on the [release path](https://codebyben.dev/path): Show the diverged write. Before it: Foundry stops when review rejects required text. After it: PlugKit reads what the tool actually returns. The samples are scripted. No live model was scored. The combined command is `node catalog/release-path.mjs` in the codebyben.dev repository.
 
+The public trace is synthetic. Replay reruns one model step only.
+
 AgentScope records an agent run as a trace: model calls, tool calls, retrieval, and nested agents, with tokens, an estimated cost, and latency. You can open one run as a waterfall, diff two runs from the same project, and replay a single model step.
 
 The SDK and the Worker are what you run yourself. D1 holds trace metadata. R2 holds payloads that are too large for a row. The page at [agentscope.codebyben.dev](https://agentscope.codebyben.dev) is a synthetic demo. It shows one checked-in trace and does not call a model provider.
