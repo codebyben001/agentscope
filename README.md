@@ -55,6 +55,7 @@ Details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 ## Fixture
 
 ```bash
+pnpm install --frozen-lockfile
 pnpm fixture
 ```
 
