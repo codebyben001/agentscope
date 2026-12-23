@@ -7,7 +7,9 @@ import {
   syntheticTraceView,
 } from "@agentscope/core";
 import { fetchMeta, metadataIsSyntheticDemo, resolveExhibitMode, type Meta } from "../src/api";
+import { privateBuildEnabled } from "../src/build";
 import { barBox, exhibitFacts, formatCost, spanDepths } from "../src/layout";
+import { fetchTraces, replay, setApiKey } from "../src/private-api";
 
 const demoMeta: Meta = {
   name: "agentscope",
@@ -55,6 +57,12 @@ describe("synthetic exhibit", () => {
     expect(resolveExhibitMode({ ...demoMeta, demoMode: false, dataSource: "project" }, false)).toBe(
       "synthetic",
     );
+    expect(
+      resolveExhibitMode({ ...demoMeta, demoMode: false, dataSource: "project" }, false, false),
+    ).toBe("synthetic");
+    expect(privateBuildEnabled()).toBe(false);
+    expect(privateBuildEnabled({ VITE_PRIVATE_UI: "false" })).toBe(false);
+    expect(privateBuildEnabled({ VITE_PRIVATE_UI: "1" })).toBe(false);
   });
 
   it("asserts the live metadata shape for synthetic mock replay", () => {
@@ -118,6 +126,90 @@ describe("synthetic exhibit", () => {
       expect(meta.demoMode).toBe(true);
       expect(fetches).toEqual(["GET /api/meta"]);
     } finally {
+      globalThis.fetch = original;
+    }
+  });
+});
+
+const projectMeta: Meta = {
+  ...demoMeta,
+  demoMode: false,
+  dataSource: "project",
+  replay: { provider: "mock", mock: true, label: MOCK_REPLAY_LABEL },
+};
+
+describe("private build", () => {
+  it("opens project mode only for an explicit private build and non-demo metadata", () => {
+    expect(privateBuildEnabled({ VITE_PRIVATE_UI: "true" })).toBe(true);
+    expect(resolveExhibitMode(projectMeta, false, true)).toBe("project");
+    expect(resolveExhibitMode(demoMeta, false, true)).toBe("synthetic");
+    expect(resolveExhibitMode(null, false, true)).toBe("synthetic");
+    expect(resolveExhibitMode(projectMeta, true, true)).toBe("synthetic");
+    expect(
+      resolveExhibitMode(
+        { ...projectMeta, demoMode: undefined as unknown as boolean },
+        false,
+        true,
+      ),
+    ).toBe("synthetic");
+    expect(resolveExhibitMode({ ...projectMeta, dataSource: "synthetic" }, false, true)).toBe(
+      "synthetic",
+    );
+  });
+
+  it("keeps the public exhibit source credential-free", () => {
+    const api = readFileSync(new URL("../src/api.ts", import.meta.url), "utf8");
+    const app = readFileSync(new URL("../src/App.tsx", import.meta.url), "utf8");
+    const build = readFileSync(new URL("../src/build.ts", import.meta.url), "utf8");
+    expect(api).not.toMatch(/projectKey|authorization|Bearer /i);
+    expect(app).not.toMatch(/projectKey|sessionStorage|setApiKey/);
+    expect(app).toMatch(/privateBuildEnabled/);
+    expect(build).toMatch(/VITE_PRIVATE_UI/);
+  });
+
+  it("sends a bearer key on private project reads and replay", async () => {
+    setApiKey("ask_private");
+    const seen: { path: string; auth: string | null }[] = [];
+    const original = globalThis.fetch;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const headers = new Headers(init?.headers);
+      seen.push({ path: String(input), auth: headers.get("authorization") });
+      const path = String(input);
+      if (path.startsWith("/api/traces")) {
+        return new Response(JSON.stringify({ traces: [], dataSource: "project" }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({
+          provider: "mock",
+          model: "gpt-4o-mini",
+          text: "ok",
+          inputTokens: 1,
+          outputTokens: 1,
+          mock: true,
+          note: MOCK_REPLAY_LABEL,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    try {
+      await fetchTraces({});
+      await replay({
+        traceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+        spanId: "aaaaaaaaaaaaaaaa",
+        prompt: "hello",
+      });
+      expect(seen).toEqual([
+        { path: "/api/traces", auth: "Bearer ask_private" },
+        { path: "/api/replay", auth: "Bearer ask_private" },
+      ]);
+      const privateApp = readFileSync(new URL("../src/PrivateApp.tsx", import.meta.url), "utf8");
+      expect(privateApp).toMatch(/sessionStorage/);
+      expect(privateApp).toMatch(/agentscope\.projectKey/);
+    } finally {
+      setApiKey("");
       globalThis.fetch = original;
     }
   });

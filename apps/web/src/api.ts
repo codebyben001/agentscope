@@ -83,11 +83,51 @@ export interface Meta {
   priceTable: { version: string; note: string };
 }
 
-export type ExhibitMode = "synthetic";
+export interface DiffLine {
+  type: "same" | "add" | "remove";
+  text: string;
+}
 
-export function resolveExhibitMode(meta: Meta | null, failed: boolean): ExhibitMode {
+export interface DiffResponse {
+  left: TraceSummary;
+  right: TraceSummary;
+  summary: {
+    durationDeltaMs: number;
+    inputTokenDelta: number;
+    outputTokenDelta: number;
+    costDeltaMicroUsd: number | null;
+    statusChanged: boolean;
+  };
+  spans: {
+    match: "same" | "changed" | "left-only" | "right-only";
+    name: string;
+    kind: string;
+    inputDiff: { lines: DiffLine[]; truncated: boolean };
+    outputDiff: { lines: DiffLine[]; truncated: boolean };
+  }[];
+}
+
+export interface ReplayResult {
+  provider: string;
+  model: string;
+  text: string;
+  inputTokens: number;
+  outputTokens: number;
+  mock: boolean;
+  note: string;
+}
+
+export type ExhibitMode = "synthetic" | "project";
+
+export function resolveExhibitMode(
+  meta: Meta | null,
+  failed: boolean,
+  privateBuild = false,
+): ExhibitMode {
+  if (!privateBuild) return "synthetic";
   if (failed || meta == null || typeof meta.demoMode !== "boolean") return "synthetic";
-  return "synthetic";
+  if (meta.demoMode !== false || meta.dataSource === "synthetic") return "synthetic";
+  return "project";
 }
 
 export function metadataIsSyntheticDemo(meta: Meta): boolean {

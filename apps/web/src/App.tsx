@@ -4,11 +4,23 @@ import {
   SYNTHETIC_TRACE_ID,
   syntheticTraceView,
 } from "@agentscope/core";
-import { useEffect, useState } from "react";
-import { fetchMeta, resolveExhibitMode, type Meta, type SpanPublic, type TraceDetail } from "./api";
+import { lazy, Suspense, useEffect, useState } from "react";
+import {
+  fetchMeta,
+  resolveExhibitMode,
+  type ExhibitMode,
+  type Meta,
+  type SpanPublic,
+  type TraceDetail,
+} from "./api";
+import { privateBuildEnabled } from "./build";
 import { barBox, exhibitFacts, formatCost, formatDuration, formatWhen, spanDepths } from "./layout";
 
 const SYNTHETIC = syntheticTraceView();
+const PRIVATE_BUILD = privateBuildEnabled();
+const PrivateRoot = PRIVATE_BUILD
+  ? lazy(() => import("./PrivateApp").then((mod) => ({ default: mod.PrivateApp })))
+  : null;
 
 export function App() {
   const route = useRoute();
@@ -28,8 +40,16 @@ export function App() {
       });
   }, []);
 
-  const mode = resolveExhibitMode(meta, metaFailed);
+  const mode = resolveExhibitMode(meta, metaFailed, PRIVATE_BUILD);
   const detail = route.path.match(/^\/traces\/([0-9a-f]{32})$/);
+
+  if (mode === "project" && meta && PrivateRoot) {
+    return (
+      <Suspense fallback={<div className="banner">Loading…</div>}>
+        <PrivateRoot meta={meta} />
+      </Suspense>
+    );
+  }
 
   return (
     <div className="shell">
@@ -72,7 +92,7 @@ function Banner({
 }: {
   meta: Meta | null;
   error: string | null;
-  mode: "synthetic";
+  mode: ExhibitMode;
 }) {
   if (error) {
     return (
