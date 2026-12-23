@@ -14,7 +14,7 @@ API keys are random (`ask_` plus 32 bytes) and stored as SHA-256. The create-key
 
 The committed `wrangler.jsonc` sets `DEMO_MODE` to `true`. The public page shows one checked-in synthetic trace and does not read project rows. `GET /api/traces`, `GET /api/traces/:id`, `GET /api/diff`, and `POST /api/replay` require a project key and return only that project's rows. A client cannot mark a row as demo or overwrite the reserved synthetic id. Replay on the public page uses the mock provider. The mock does not call the network and does not rerun tools.
 
-`DEMO_MODE=false` still requires a project key for reads. It allows the configured replay provider when `REPLAY_ENABLED` is `true`. Use that only on a host you control.
+`DEMO_MODE=false` still requires a project key for reads. It allows the configured replay provider when `REPLAY_ENABLED` is `true`. Use that only on a host you control. The public exhibit build does not read or send a project key. The authenticated UI is available only when the web app is built with `VITE_PRIVATE_UI=true`.
 
 ## Replay
 
@@ -38,7 +38,7 @@ Replay spends the operator's provider budget when it is enabled. Leave it off on
 - Protobuf OTLP is not parsed. The endpoint returns 415 rather than guessing.
 - The per-isolate limiter will not stop a client that reaches many isolates. Say so when you threat-model a public deploy, and put a edge rate limit in front.
 - Replaced R2 objects are not deleted yet. Old payload bytes can remain under the same key prefix until a later change removes them. They are not addressable from the UI.
-- There is no multi-tenant public read of private projects. A key reads and writes only through ingest. The UI does not accept a key, so a pasted browser key is not a feature.
+- There is no multi-tenant public read of private projects. A key reads and writes only through ingest. The public exhibit UI does not accept a key, so a pasted browser key is not a feature of the hosted page.
 
 ## Secrets
 

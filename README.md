@@ -84,11 +84,13 @@ pnpm dev:api
 
 Open `http://127.0.0.1:8787/traces/d17e0000d17e0000d17e0000d17e0000`. `pnpm dev:api` runs `wrangler dev` against local D1 and R2. It does not need a Cloudflare login. `pnpm setup:local` applies `migrations/` to that local database.
 
-`pnpm dev:web` is a Vite server on `http://127.0.0.1:5173` with `/api` proxied to port 8787. The page stays on the synthetic exhibit.
+`pnpm dev:web` is a Vite server on `http://127.0.0.1:5173` with `/api` proxied to port 8787. The default page stays on the synthetic exhibit.
 
 ## Existing integrations
 
 The SDK remains available for independent self-hosted use. Create a project key on a Worker you operate. The script prints the key once. Remote mode needs `wrangler.deploy.jsonc` from `pnpm setup`. `DEMO_MODE` must be `false` on that host.
+
+The default `pnpm build` never reads a project key. To use the authenticated UI, build with `VITE_PRIVATE_UI=true` (`pnpm build:private`) and run that host with `DEMO_MODE=false`. Missing metadata, a failed metadata request, or demo mode still shows the synthetic exhibit.
 
 ```bash
 node scripts/create-key.mjs --local --name laptop --project support
@@ -149,7 +151,7 @@ The Worker name is `agentscope`. The route is the custom domain `agentscope.code
 
 Workers Builds publishes main. `GET /api/meta` returns the deployed git SHA in `deployedCommit`. CI runs lint, format, types, tests, and the web build on every push and pull request.
 
-`DEMO_MODE` defaults to `true`. Missing mode fails closed into demo mode. In that mode the browser shows the synthetic trace and replay stays on the mock provider. Set `DEMO_MODE` to `false` only on a host where every API key holder should use the configured replay provider. See [SECURITY.md](SECURITY.md).
+`DEMO_MODE` defaults to `true`. Missing mode fails closed into demo mode. In that mode the browser shows the synthetic trace and replay stays on the mock provider. Set `DEMO_MODE` to `false` only on a host where every API key holder should use the configured replay provider. The authenticated browser UI stays behind `VITE_PRIVATE_UI=true`. See [SECURITY.md](SECURITY.md).
 
 A real provider runs only when the instance is not in demo mode, `REPLAY_ENABLED` is `true`, `REPLAY_PROVIDER` is `openai` or `anthropic`, and the key is a Worker secret. The browser cannot supply a provider key or a base URL. Demo mode never constructs those provider clients. The replay label remains `Mock replay. Model step only; tools are not rerun.`
 
@@ -158,21 +160,21 @@ A real provider runs only when the instance is not in demo mode, `REPLAY_ENABLED
 - **Two ingest paths, one store.** The SDK speaks a small JSON document. OTLP/JSON is translated into the same span rows. Demo mode rejects both paths.
 - **Metadata in D1, bulky text in R2.** Inputs and outputs under 4 KiB stay on the span row. Larger JSON goes to R2 under a key the server builds from ids.
 - **Cost is an estimate frozen at ingest.** `packages/core/src/cost.ts` lists standard published prices copied on 2026-12-16. Unknown models stay unpriced. This is not an invoice.
-- **The public trace is code.** `packages/core/src/demo.ts` is the only synthetic run. The exhibit never reads a project key or project rows.
+- **The public trace is code.** `packages/core/src/demo.ts` is the only synthetic run. The public exhibit never reads a project key or project rows.
 - **Replay is one model step.** `MockProvider` is deterministic. It does not call tools. Real providers are opt-in, server-side, and fixed to the vendor URL.
 - **The limiter is per isolate and per project.** It is not a global firewall. Put a Cloudflare rate limiting rule in front of a public hostname if you need an account-wide cap. Authenticated reads allow 120 per minute, replays 20, ingests 60.
 
 ## Project layout
 
-| Path                  | What it is                                                      |
-| --------------------- | --------------------------------------------------------------- |
-| `packages/core`       | Span model, OTLP/JSON parser, cost table, diff, synthetic trace |
-| `packages/sdk`        | `AgentScope`, `withSpan`, OpenAI and Anthropic helpers          |
-| `apps/worker`         | Hono API on the Worker                                          |
-| `apps/web`            | Synthetic exhibit UI                                            |
-| `migrations/`         | D1 schema                                                       |
-| `scripts/setup.mjs`   | Create D1 and R2, apply migrations, no ids in git               |
-| `scripts/fixture.mjs` | Print the synthetic trace report                                |
+| Path                  | What it is                                                        |
+| --------------------- | ----------------------------------------------------------------- |
+| `packages/core`       | Span model, OTLP/JSON parser, cost table, diff, synthetic trace   |
+| `packages/sdk`        | `AgentScope`, `withSpan`, OpenAI and Anthropic helpers            |
+| `apps/worker`         | Hono API on the Worker                                            |
+| `apps/web`            | Synthetic exhibit UI; private build adds authenticated project UI |
+| `migrations/`         | D1 schema                                                         |
+| `scripts/setup.mjs`   | Create D1 and R2, apply migrations, no ids in git                 |
+| `scripts/fixture.mjs` | Print the synthetic trace report                                  |
 
 ## License
 
