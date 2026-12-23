@@ -26,6 +26,12 @@ import { Hono } from "hono";
 import { securityHeaders } from "./headers.js";
 import type { TraceStore } from "./sql-store.js";
 
+export const DEMO_ONLY_ERROR = "demo-only";
+
+export function resolveDemoMode(value: unknown): boolean {
+  return String(value ?? "") !== "false";
+}
+
 export interface AppConfig {
   demoMode: boolean;
   replayEnabled: boolean;
@@ -62,6 +68,13 @@ export function createApp(deps: AppDependencies): Hono {
         c.res.headers.set("cache-control", "no-store");
       }
     }
+  });
+
+  app.use("*", async (c, next) => {
+    if (deps.config.demoMode && isDemoBlockedPath(c.req.path)) {
+      return c.json({ error: DEMO_ONLY_ERROR }, 403);
+    }
+    await next();
   });
 
   app.get("/api/health", (c) => c.json({ ok: true }));
@@ -205,6 +218,17 @@ export function createApp(deps: AppDependencies): Hono {
   });
 
   return app;
+}
+
+function isDemoBlockedPath(path: string): boolean {
+  return (
+    path === "/api/traces" ||
+    path.startsWith("/api/traces/") ||
+    path === "/api/diff" ||
+    path === "/api/replay" ||
+    path === "/api/v1/ingest" ||
+    path === "/v1/traces"
+  );
 }
 
 function selectedProvider(deps: AppDependencies, mock: CompletionProvider): CompletionProvider {

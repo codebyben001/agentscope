@@ -351,6 +351,20 @@ pre {
   border: 1px solid var(--accent);
   padding: 10px 12px;
 }
+.exhibit-facts p {
+  margin: 0 0 6px;
+}
+.exhibit-facts strong {
+  font-family: var(--mono);
+  font-weight: 600;
+  margin-right: 8px;
+}
+.replay-card {
+  margin-top: 12px;
+}
+.replay-card span {
+  color: var(--warn);
+}
 @media (max-width: 800px) {
   .stats,
   .panel,

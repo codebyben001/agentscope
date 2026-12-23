@@ -1,10 +1,11 @@
 import { describe, expect, it } from "vitest";
 import { MOCK_REPLAY_LABEL, sha256Hex } from "@agentscope/core";
-import { createApp } from "../src/app.js";
+import { createApp, DEMO_ONLY_ERROR, resolveDemoMode } from "../src/app.js";
 import { MemoryPayloadStore } from "../src/payloads.js";
 import { MemoryTraceStore } from "../src/memory-store.js";
 import { OpenAIProvider } from "../src/providers.js";
 import { MemoryRateLimiter } from "@agentscope/core";
+import type { TraceStore } from "../src/sql-store.js";
 
 const TOKEN = `ask_${"a".repeat(40)}`;
 const OTHER = `ask_${"b".repeat(40)}`;
@@ -37,7 +38,7 @@ async function harness(options?: {
   const app = createApp({
     store,
     config: {
-      demoMode: options?.demoMode ?? true,
+      demoMode: options?.demoMode ?? false,
       replayEnabled: false,
       replayProviderId: "mock",
       deployedCommit: "local",
@@ -356,6 +357,115 @@ describe("project scoped api", () => {
   });
 });
 
+describe("demo exhibit boundary", () => {
+  it("fails closed when mode is missing", () => {
+    expect(resolveDemoMode(undefined)).toBe(true);
+    expect(resolveDemoMode(null)).toBe(true);
+    expect(resolveDemoMode("")).toBe(true);
+    expect(resolveDemoMode("true")).toBe(true);
+    expect(resolveDemoMode("false")).toBe(false);
+  });
+
+  it("rejects project handlers before store, credentials, or provider", async () => {
+    const counts = { findApiKey: 0, list: 0, get: 0, ingest: 0, complete: 0 };
+    const inner = new MemoryTraceStore(new MemoryPayloadStore());
+    const store = countStore(inner, counts);
+    const app = createApp({
+      store,
+      config: {
+        demoMode: resolveDemoMode(undefined),
+        replayEnabled: true,
+        replayProviderId: "openai",
+        deployedCommit: "local",
+      },
+      providers: {
+        mock: {
+          id: "mock",
+          async complete(request) {
+            counts.complete += 1;
+            return {
+              provider: "mock",
+              model: request.model,
+              text: `mock:${request.prompt}`,
+              inputTokens: 1,
+              outputTokens: 1,
+              mock: true,
+              note: MOCK_REPLAY_LABEL,
+            };
+          },
+        },
+        openai: {
+          id: "openai",
+          async complete(request) {
+            counts.complete += 1;
+            return {
+              provider: "openai",
+              model: request.model,
+              text: "live",
+              inputTokens: 1,
+              outputTokens: 1,
+              mock: false,
+              note: "live",
+            };
+          },
+        },
+      },
+    });
+
+    const auth = { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" };
+    const blocked = [
+      await json(app, "/api/traces", { headers: auth }),
+      await json(app, "/api/traces/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", { headers: auth }),
+      await json(
+        app,
+        "/api/diff?left=aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa&right=bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+        { headers: auth },
+      ),
+      await json(app, "/api/replay", {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({
+          traceId: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+          spanId: "aaaaaaaaaaaaaaaa",
+          prompt: "hello",
+        }),
+      }),
+      await json(app, "/api/v1/ingest", {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify(
+          traceBody("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "aaaaaaaaaaaaaaaa", 10, 4),
+        ),
+      }),
+      await json(app, "/v1/traces", {
+        method: "POST",
+        headers: { authorization: `Bearer ${TOKEN}`, "content-type": "application/json" },
+        body: JSON.stringify({ resourceSpans: [] }),
+      }),
+    ];
+    for (const response of blocked) {
+      expect(response.status).toBe(403);
+      expect(response.body).toEqual({ error: DEMO_ONLY_ERROR });
+    }
+    expect(counts).toEqual({ findApiKey: 0, list: 0, get: 0, ingest: 0, complete: 0 });
+
+    const health = await json(app, "/api/health");
+    expect(health.status).toBe(200);
+    expect(health.body).toEqual({ ok: true });
+    const meta = await json(app, "/api/meta");
+    expect(meta.status).toBe(200);
+    expect(meta.body.demoMode).toBe(true);
+    expect(meta.body.dataSource).toBe("synthetic");
+    expect(meta.body.replay).toMatchObject({
+      provider: "mock",
+      mock: true,
+      label: MOCK_REPLAY_LABEL,
+    });
+    expect(counts.findApiKey).toBe(0);
+    expect(counts.complete).toBe(0);
+  });
+});
+
 describe("openai replay provider", () => {
   it("posts only to the official chat completions url", async () => {
     const calls: string[] = [];
@@ -376,6 +486,33 @@ describe("openai replay provider", () => {
     expect(result.mock).toBe(false);
   });
 });
+
+function countStore(
+  store: MemoryTraceStore,
+  counts: { findApiKey: number; list: number; get: number; ingest: number },
+): TraceStore {
+  return {
+    findApiKey: async (hash) => {
+      counts.findApiKey += 1;
+      return store.findApiKey(hash);
+    },
+    insertApiKey: (input) => store.insertApiKey(input),
+    revokeApiKey: (hash, revokedAt) => store.revokeApiKey(hash, revokedAt),
+    ensureDemo: () => store.ensureDemo(),
+    ingest: async (projectId, traces, demo) => {
+      counts.ingest += 1;
+      return store.ingest(projectId, traces, demo);
+    },
+    list: async (query) => {
+      counts.list += 1;
+      return store.list(query);
+    },
+    get: async (id, projectId) => {
+      counts.get += 1;
+      return store.get(id, projectId);
+    },
+  };
+}
 
 function traceBody(
   traceId: string,
