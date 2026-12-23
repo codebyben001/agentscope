@@ -6,43 +6,47 @@ This tool has one job on the [release path](https://codebyben.dev/path): Show th
 
 The public trace is synthetic. Replay reruns one model step only.
 
-AgentScope records an agent run as a trace: model calls, tool calls, retrieval, and nested agents, with tokens, an estimated cost, and latency. You can open one run as a waterfall, diff two runs from the same project, and replay a single model step.
+The active product is one skill from [codebyben001/codebyben.dev](https://github.com/codebyben001/codebyben.dev). For a new task, use Inspect from the [site install page](https://codebyben.dev/plugin). That skill reads a local authorized trace. It never starts this repository, uploads the user’s work here, or requires this checkout. Public marketplace commands still install the live release until a separately approved switch. Do not treat an unreleased candidate as live.
 
-The SDK and the Worker are what you run yourself. D1 holds trace metadata. R2 holds payloads that are too large for a row. The page at [agentscope.codebyben.dev](https://agentscope.codebyben.dev) is a synthetic demo. It shows one checked-in trace and does not call a model provider.
+The page at [agentscope.codebyben.dev](https://agentscope.codebyben.dev) is a synthetic exhibit. It shows one checked-in trace, uses browser-local mock replay, and does not read a project key.
+
+Source stays at [github.com/codebyben001/agentscope](https://github.com/codebyben001/agentscope).
 
 ## Scope
 
-The public page reads only the checked-in synthetic trace at `/traces/d17e0000d17e0000d17e0000d17e0000`. That run plans `write_if_version` and then diverges by calling `force_write`, which fails. Nothing else is shown without a project key.
+The public page reads only the checked-in synthetic trace at `/traces/d17e0000d17e0000d17e0000d17e0000`. That run plans `write_if_version` and then diverges by calling `force_write`, which fails. The exhibit shows the planned call, the observed call, the error, and that the effect remains unknown. Replay is mock. No tool is rerun.
 
-`GET /api/traces`, `GET /api/traces/:id`, `GET /api/diff`, and `POST /api/replay` require a bearer project key from `scripts/create-key.mjs`. Each key sees only its own project. A trace from another project is a 404 on read, diff, and replay. Ingest uses the same key and the same project boundary.
+In demo mode the Worker keeps `GET /api/health` and `GET /api/meta`. Project trace reads, diff, replay, `POST /api/v1/ingest` and `POST /v1/traces` return JSON `403` `{ "error": "demo-only" }` before the store, credentials or a provider is used. The hosted exhibit never accepts the local skill's traces.
 
-Content capture is off unless you pass `captureContent: true`. Replay does not rerun tools. On the public page, and whenever the server is in demo mode, replay is the mock provider. The label is `Mock replay. Model step only; tools are not rerun.`
-
-`GET /api/meta` is public. Its `deployedCommit` field is the git commit the Worker was deployed from. A local `wrangler dev` reports `local`.
+`GET /api/meta` is public. Its `deployedCommit` field is the git commit the Worker was deployed from. A local `wrangler dev` reports `local`. Production metadata reports `demoMode: true`, synthetic data and mock replay.
 
 ## Why
 
 Agent runs fail in the middle of a tool call, or they succeed and still cost more than the last attempt. A trace is the call tree, so you can see which step diverged and which step burned the tokens.
 
-AgentScope is one Worker, one D1 database, one R2 bucket, and a SDK that does not pull OpenTelemetry into your process unless you already have an OTLP exporter.
+A self-hosted Worker can still use D1 for trace metadata and R2 for payloads that are too large for a row. That path is for an instance you operate, not for the public exhibit.
 
 ## Architecture
 
 ```mermaid
 flowchart LR
-  subgraph app [Your process]
-    SDK["@agentscope/sdk"]
+  subgraph skill [Local skill]
+    Inspect["Inspect"]
+  end
+  subgraph host [Your process]
+    SDK["workspace SDK"]
     OTEL["Any OTLP/HTTP JSON exporter"]
   end
-  Worker["Cloudflare Worker"]
+  Worker["Self-hosted Worker"]
   D1[(D1 metadata)]
   R2[(R2 payloads)]
-  UI["Synthetic trace page"]
+  UI["Synthetic exhibit"]
   Mock["Mock replay"]
 
+  Inspect -->|"local authorized trace"| Inspect
   SDK -->|"POST /api/v1/ingest"| Worker
   OTEL -->|"POST /v1/traces"| Worker
-  UI --> Worker
+  UI --> Mock
   Worker --> D1
   Worker --> R2
   Worker --> Mock
@@ -52,7 +56,7 @@ Spans follow the OpenTelemetry GenAI semantic conventions: `gen_ai.operation.nam
 
 Details are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-## Fixture
+## Reproduce the example
 
 ```bash
 pnpm install --frozen-lockfile
@@ -69,8 +73,6 @@ spans: 5
 path: /traces/d17e0000d17e0000d17e0000d17e0000
 ```
 
-## Quickstart
-
 Requirements: Node.js 22 and pnpm 10.
 
 ```bash
@@ -82,18 +84,18 @@ pnpm dev:api
 
 Open `http://127.0.0.1:8787/traces/d17e0000d17e0000d17e0000d17e0000`. `pnpm dev:api` runs `wrangler dev` against local D1 and R2. It does not need a Cloudflare login. `pnpm setup:local` applies `migrations/` to that local database.
 
-`pnpm dev:web` is a Vite server on `http://127.0.0.1:5173` with `/api` proxied to port 8787.
+`pnpm dev:web` is a Vite server on `http://127.0.0.1:5173` with `/api` proxied to port 8787. The page stays on the synthetic exhibit.
 
-### Ingest a run
+## Existing integrations
 
-Create a project key once the database exists. The script prints the key once. Remote mode needs `wrangler.deploy.jsonc` from `pnpm setup`.
+The SDK remains available for independent self-hosted use. Create a project key on a Worker you operate. The script prints the key once. Remote mode needs `wrangler.deploy.jsonc` from `pnpm setup`. `DEMO_MODE` must be `false` on that host.
 
 ```bash
 node scripts/create-key.mjs --local --name laptop --project support
 ```
 
 ```ts
-import { AgentScope, instrumentOpenAI, withSpan } from "@agentscope/sdk";
+import { AgentScope, instrumentOpenAI, withSpan } from "./packages/sdk/src/index.ts";
 
 const scope = new AgentScope({
   endpoint: "http://127.0.0.1:8787",
@@ -125,17 +127,21 @@ try {
 
 Call `await trace.end()` or `await scope.flush()`. The SDK does not flush on a timer. Failed exports throw `ExportError` and keep the batch for the next flush. A 400 is not retried. Attribute keys that look like credentials (`api_key`, `token`, `authorization`) are redacted before storage.
 
+On a non-demo host, `GET /api/traces`, `GET /api/traces/:id`, `GET /api/diff`, and `POST /api/replay` require a bearer project key. Each key sees only its own project. A trace from another project is a 404 on read, diff, and replay. Ingest uses the same key and the same project boundary.
+
+Content capture is off unless you pass `captureContent: true`. Replay does not rerun tools. Whenever the server is in demo mode, replay on the exhibit is the mock provider. The label is `Mock replay. Model step only; tools are not rerun.`
+
 ### OTLP/HTTP
 
-`POST /v1/traces` accepts OTLP/HTTP JSON (`content-type: application/json`) and the same bearer key.
+On a self-hosted non-demo Worker, `POST /v1/traces` accepts OTLP/HTTP JSON (`content-type: application/json`) and the same bearer key.
 
 ```bash
-OTEL_EXPORTER_OTLP_ENDPOINT=https://agentscope.codebyben.dev
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:8787
 OTEL_EXPORTER_OTLP_PROTOCOL=http/json
 OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20$AGENTSCOPE_API_KEY
 ```
 
-Protobuf (`application/x-protobuf`) is rejected with 415. The native `POST /api/v1/ingest` body is the shape the SDK sends. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
+Protobuf (`application/x-protobuf`) is rejected with 415. The native `POST /api/v1/ingest` body is the shape the SDK sends. See [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md). The hosted exhibit does not accept these traces.
 
 ## Deploy
 
@@ -143,16 +149,16 @@ The Worker name is `agentscope`. The route is the custom domain `agentscope.code
 
 Workers Builds publishes main. `GET /api/meta` returns the deployed git SHA in `deployedCommit`. CI runs lint, format, types, tests, and the web build on every push and pull request.
 
-`DEMO_MODE` defaults to `true`. In that mode the browser shows the synthetic trace and replay stays on the mock provider. Set `DEMO_MODE` to `false` only on a host where every API key holder should use the configured replay provider. See [SECURITY.md](SECURITY.md).
+`DEMO_MODE` defaults to `true`. Missing mode fails closed into demo mode. In that mode the browser shows the synthetic trace and replay stays on the mock provider. Set `DEMO_MODE` to `false` only on a host where every API key holder should use the configured replay provider. See [SECURITY.md](SECURITY.md).
 
-A real provider runs only when `REPLAY_ENABLED` is `true`, `REPLAY_PROVIDER` is `openai` or `anthropic`, and the key is a Worker secret. The browser cannot supply a provider key or a base URL. Demo mode never takes that branch. The replay label remains `Mock replay. Model step only; tools are not rerun.`
+A real provider runs only when the instance is not in demo mode, `REPLAY_ENABLED` is `true`, `REPLAY_PROVIDER` is `openai` or `anthropic`, and the key is a Worker secret. The browser cannot supply a provider key or a base URL. Demo mode never constructs those provider clients. The replay label remains `Mock replay. Model step only; tools are not rerun.`
 
 ## Design decisions
 
-- **Two ingest paths, one store.** The SDK speaks a small JSON document. OTLP/JSON is translated into the same span rows.
+- **Two ingest paths, one store.** The SDK speaks a small JSON document. OTLP/JSON is translated into the same span rows. Demo mode rejects both paths.
 - **Metadata in D1, bulky text in R2.** Inputs and outputs under 4 KiB stay on the span row. Larger JSON goes to R2 under a key the server builds from ids.
 - **Cost is an estimate frozen at ingest.** `packages/core/src/cost.ts` lists standard published prices copied on 2026-12-16. Unknown models stay unpriced. This is not an invoice.
-- **The public trace is code.** `packages/core/src/demo.ts` is the only synthetic run. The page does not read project rows unless a project key is present.
+- **The public trace is code.** `packages/core/src/demo.ts` is the only synthetic run. The exhibit never reads a project key or project rows.
 - **Replay is one model step.** `MockProvider` is deterministic. It does not call tools. Real providers are opt-in, server-side, and fixed to the vendor URL.
 - **The limiter is per isolate and per project.** It is not a global firewall. Put a Cloudflare rate limiting rule in front of a public hostname if you need an account-wide cap. Authenticated reads allow 120 per minute, replays 20, ingests 60.
 
@@ -163,7 +169,7 @@ A real provider runs only when `REPLAY_ENABLED` is `true`, `REPLAY_PROVIDER` is 
 | `packages/core`       | Span model, OTLP/JSON parser, cost table, diff, synthetic trace |
 | `packages/sdk`        | `AgentScope`, `withSpan`, OpenAI and Anthropic helpers          |
 | `apps/worker`         | Hono API on the Worker                                          |
-| `apps/web`            | Trace list, waterfall, diff, and replay UI                      |
+| `apps/web`            | Synthetic exhibit UI                                            |
 | `migrations/`         | D1 schema                                                       |
 | `scripts/setup.mjs`   | Create D1 and R2, apply migrations, no ids in git               |
 | `scripts/fixture.mjs` | Print the synthetic trace report                                |

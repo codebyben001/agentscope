@@ -1,5 +1,5 @@
 import { MockProvider, MemoryRateLimiter } from "@agentscope/core";
-import { createApp, type AppConfig } from "./app.js";
+import { createApp, resolveDemoMode, type AppConfig } from "./app.js";
 import { securityHeaders } from "./headers.js";
 import { R2PayloadStore } from "./payloads.js";
 import { AnthropicProvider, OpenAIProvider } from "./providers.js";
@@ -14,19 +14,22 @@ export interface ReplaySecrets {
 }
 
 function appFor(env: Env) {
-  const secrets = readSecrets(env);
+  const demoMode = resolveDemoMode(env.DEMO_MODE);
   const config: AppConfig = {
-    demoMode: String(env.DEMO_MODE) !== "false",
-    replayEnabled: String(env.REPLAY_ENABLED) === "true",
+    demoMode,
+    replayEnabled: !demoMode && String(env.REPLAY_ENABLED) === "true",
     replayProviderId: parseProvider(env.REPLAY_PROVIDER),
     deployedCommit: env.DEPLOYED_COMMIT,
   };
   const providers: Record<string, MockProvider | OpenAIProvider | AnthropicProvider> = {
     mock: new MockProvider(),
   };
-  if (secrets.OPENAI_API_KEY) providers.openai = new OpenAIProvider(secrets.OPENAI_API_KEY);
-  if (secrets.ANTHROPIC_API_KEY)
-    providers.anthropic = new AnthropicProvider(secrets.ANTHROPIC_API_KEY);
+  if (!demoMode) {
+    const secrets = readSecrets(env);
+    if (secrets.OPENAI_API_KEY) providers.openai = new OpenAIProvider(secrets.OPENAI_API_KEY);
+    if (secrets.ANTHROPIC_API_KEY)
+      providers.anthropic = new AnthropicProvider(secrets.ANTHROPIC_API_KEY);
+  }
   return createApp({
     store: new SqlTraceStore(d1Sql(env.DB), new R2PayloadStore(env.PAYLOADS)),
     config,

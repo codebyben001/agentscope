@@ -53,6 +53,39 @@ export function formatDuration(ms: number): string {
   return `${(ms / 1000).toFixed(2)} s`;
 }
 
+export interface ExhibitSpan {
+  name: string;
+  kind: string;
+  toolName: string | null;
+  errorMessage: string | null;
+  attributes: Record<string, unknown>;
+  output: unknown;
+}
+
+export function exhibitFacts(spans: ExhibitSpan[]): {
+  planned: string;
+  observed: string;
+  error: string;
+  effect: "unknown";
+} {
+  const diverged = spans.find((span) => span.attributes["agentscope.diverged"] === true);
+  const plannedSpan =
+    spans.find(
+      (span) =>
+        span.kind === "llm" && typeof span.attributes["agentscope.plannedTool"] === "string",
+    ) ?? spans.find((span) => typeof span.attributes["agentscope.plannedTool"] === "string");
+  const planned =
+    typeof plannedSpan?.attributes["agentscope.plannedTool"] === "string"
+      ? plannedSpan.attributes["agentscope.plannedTool"]
+      : "unknown";
+  return {
+    planned,
+    observed: diverged?.toolName ?? diverged?.name ?? "unknown",
+    error: diverged?.errorMessage ?? "unknown",
+    effect: "unknown",
+  };
+}
+
 export function formatWhen(ms: number): string {
   return new Intl.DateTimeFormat("en", {
     month: "short",
