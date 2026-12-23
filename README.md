@@ -6,7 +6,7 @@ This tool has one job on the [release path](https://codebyben.dev/path): Show th
 
 The public trace is synthetic. Replay reruns one model step only.
 
-The active product is one skill from [codebyben001/codebyben.dev](https://github.com/codebyben001/codebyben.dev). For a new task, use Inspect from the [site install page](https://codebyben.dev/plugin). That skill reads a local authorized trace. It never starts this repository, uploads the user’s work here, or requires this checkout. Public marketplace commands still install the live release until a separately approved switch. Do not treat an unreleased candidate as live.
+The active product is one skill from [codebyben001/codebyben.dev](https://github.com/codebyben001/codebyben.dev). For a new task, use Inspect from the [site install page](https://codebyben.dev/plugin). That skill reads a local authorized trace. It never starts this repository, uploads the user’s work here, or requires this checkout. New installs use CodeByBen 2.0.0. Start a fresh session and check that one CodeByBen skill is enabled. If you see an older copy, save your edits before disabling it.
 
 The page at [agentscope.codebyben.dev](https://agentscope.codebyben.dev) is a synthetic exhibit. It shows one checked-in trace, uses browser-local mock replay, and does not read a project key.
 
