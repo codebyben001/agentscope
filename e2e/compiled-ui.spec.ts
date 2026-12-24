@@ -1,0 +1,101 @@
+import { expect, test, type Page } from "@playwright/test";
+
+const KEY = `ask_${"k".repeat(40)}`;
+
+const projectMeta = {
+  name: "agentscope",
+  demoMode: false,
+  deployedCommit: "local",
+  dataSource: "project",
+  replay: {
+    provider: "openai",
+    mock: false,
+    label: "Paid OpenAI replay. Model step only; tools are not rerun.",
+  },
+  priceTable: {
+    version: "2026-12-16",
+    note: "Estimates from published standard list prices. Not an invoice.",
+  },
+};
+
+async function collectProjectRequests(page: Page): Promise<string[]> {
+  const hits: string[] = [];
+  page.on("request", (request) => {
+    const url = new URL(request.url());
+    if (
+      url.pathname === "/api/traces" ||
+      url.pathname.startsWith("/api/traces/") ||
+      url.pathname === "/api/diff" ||
+      url.pathname === "/api/replay"
+    ) {
+      hits.push(`${request.method()} ${url.pathname}`);
+    }
+  });
+  return hits;
+}
+
+test.describe("public build", () => {
+  test("public build stays synthetic and never sends a stored project key", async ({ page }) => {
+    const hits = await collectProjectRequests(page);
+    await page.addInitScript((key) => {
+      sessionStorage.setItem("agentscope.projectKey", key);
+    }, KEY);
+    await page.route("**/api/meta", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(projectMeta),
+      });
+    });
+    await page.goto("/");
+    await expect(page.getByText("synthetic trace.")).toBeVisible();
+    await expect(page.getByLabel("project key")).toHaveCount(0);
+    expect(hits).toEqual([]);
+  });
+});
+
+test.describe("private build", () => {
+  test("malformed metadata never activates a stored bearer", async ({ page }) => {
+    const hits = await collectProjectRequests(page);
+    await page.addInitScript((key) => {
+      sessionStorage.setItem("agentscope.projectKey", key);
+    }, KEY);
+    for (const body of [{ demoMode: false }, {}, { demoMode: false, dataSource: "project" }]) {
+      hits.length = 0;
+      await page.route("**/api/meta", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(body),
+        });
+      });
+      await page.goto("/");
+      await expect(page.getByText("synthetic trace.")).toBeVisible();
+      await expect(page.getByText("Synthetic: delayed retry overwrote newer state")).toBeVisible();
+      await expect(page.locator("body")).not.toContainText("Application error");
+      await expect(page.getByLabel("project key")).toHaveCount(0);
+      expect(hits).toEqual([]);
+      await page.unroute("**/api/meta");
+    }
+  });
+
+  test("valid project metadata can open the private key field", async ({ page }) => {
+    await page.route("**/api/meta", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(projectMeta),
+      });
+    });
+    await page.route("**/api/traces**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ traces: [], nextCursor: null, dataSource: "project" }),
+      });
+    });
+    await page.goto("/");
+    await expect(page.getByLabel("project key")).toBeVisible();
+    await expect(page.getByLabel("project key")).toHaveAttribute("type", "password");
+  });
+});

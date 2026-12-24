@@ -10,6 +10,10 @@ export default tseslint.config(
       "**/coverage/**",
       "apps/worker/worker-configuration.d.ts",
       "wrangler.deploy.jsonc",
+      "**/dist-public/**",
+      "**/dist-private/**",
+      "playwright-report/**",
+      "test-results/**",
     ],
   },
   js.configs.recommended,
@@ -21,6 +25,14 @@ export default tseslint.config(
         { argsIgnorePattern: "^_", varsIgnorePattern: "^_" },
       ],
       "@typescript-eslint/consistent-type-imports": "error",
+    },
+  },
+  {
+    files: ["e2e/**/*.ts", "playwright.config.ts"],
+    languageOptions: {
+      globals: {
+        process: "readonly",
+      },
     },
   },
   {

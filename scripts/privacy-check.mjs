@@ -38,6 +38,8 @@ const skip = new Set([
   "coverage",
   "out",
   "__pycache__",
+  "playwright-report",
+  "test-results",
 ]);
 const hits = [];
 

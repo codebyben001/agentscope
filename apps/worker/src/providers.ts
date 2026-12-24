@@ -1,7 +1,6 @@
 import {
   estimateTokens,
   HttpError,
-  MOCK_REPLAY_LABEL,
   type CompletionProvider,
   type CompletionRequest,
   type CompletionResult,
@@ -10,13 +9,25 @@ import {
 const OPENAI_URL = "https://api.openai.com/v1/chat/completions";
 const ANTHROPIC_URL = "https://api.anthropic.com/v1/messages";
 
+export const PAID_OPENAI_REPLAY_LABEL = "Paid OpenAI replay. Model step only; tools are not rerun.";
+export const PAID_ANTHROPIC_REPLAY_LABEL =
+  "Paid Anthropic replay. Model step only; tools are not rerun.";
+
+function bindFetch(impl: typeof fetch): typeof fetch {
+  return ((input, init) => impl.call(globalThis, input, init)) as typeof fetch;
+}
+
 export class OpenAIProvider implements CompletionProvider {
   readonly id = "openai";
 
+  private readonly fetchImpl: typeof fetch;
+
   constructor(
     private readonly apiKey: string,
-    private readonly fetchImpl: typeof fetch = fetch,
-  ) {}
+    fetchImpl: typeof fetch = fetch,
+  ) {
+    this.fetchImpl = bindFetch(fetchImpl);
+  }
 
   async complete(request: CompletionRequest): Promise<CompletionResult> {
     const response = await this.fetchImpl(OPENAI_URL, {
@@ -49,7 +60,7 @@ export class OpenAIProvider implements CompletionProvider {
       inputTokens: payload.usage?.prompt_tokens ?? estimateTokens(request.prompt),
       outputTokens: payload.usage?.completion_tokens ?? estimateTokens(text),
       mock: false,
-      note: `${MOCK_REPLAY_LABEL} Completed with the server-configured OpenAI key. The browser did not supply a credential.`,
+      note: `${PAID_OPENAI_REPLAY_LABEL} Completed with the server-configured OpenAI key. The browser did not supply a credential.`,
     };
   }
 }
@@ -57,10 +68,14 @@ export class OpenAIProvider implements CompletionProvider {
 export class AnthropicProvider implements CompletionProvider {
   readonly id = "anthropic";
 
+  private readonly fetchImpl: typeof fetch;
+
   constructor(
     private readonly apiKey: string,
-    private readonly fetchImpl: typeof fetch = fetch,
-  ) {}
+    fetchImpl: typeof fetch = fetch,
+  ) {
+    this.fetchImpl = bindFetch(fetchImpl);
+  }
 
   async complete(request: CompletionRequest): Promise<CompletionResult> {
     const response = await this.fetchImpl(ANTHROPIC_URL, {
@@ -93,7 +108,7 @@ export class AnthropicProvider implements CompletionProvider {
       inputTokens: payload.usage?.input_tokens ?? estimateTokens(request.prompt),
       outputTokens: payload.usage?.output_tokens ?? estimateTokens(text),
       mock: false,
-      note: `${MOCK_REPLAY_LABEL} Completed with the server-configured Anthropic key. The browser did not supply a credential.`,
+      note: `${PAID_ANTHROPIC_REPLAY_LABEL} Completed with the server-configured Anthropic key. The browser did not supply a credential.`,
     };
   }
 }

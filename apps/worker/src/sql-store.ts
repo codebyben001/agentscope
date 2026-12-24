@@ -164,16 +164,9 @@ export class SqlTraceStore implements TraceStore {
 
   async ingest(projectId: string, traces: NormalizedTrace[], demo: boolean): Promise<void> {
     for (const trace of traces) {
-      const existing = await this.sql.first<{ project_id: string; demo: number }>(
-        "SELECT project_id, demo FROM traces WHERE id = ?",
-        [trace.traceId],
-      );
       if (!demo && isReservedDemoTraceId(trace.traceId)) {
         throw new HttpError(409, "demo traces are read-only");
       }
-      if (existing?.demo === 1) throw new HttpError(409, "demo traces are read-only");
-      if (existing && existing.project_id !== projectId)
-        throw new HttpError(409, "trace belongs to another project");
       await this.insertPrepared(projectId, trace, demo);
     }
   }
@@ -222,8 +215,11 @@ export class SqlTraceStore implements TraceStore {
     );
     if (!trace) return null;
     const spans = await this.sql.all<SpanRow>(
-      "SELECT * FROM spans WHERE trace_id = ? ORDER BY started_at ASC, id ASC",
-      [id],
+      `SELECT s.* FROM spans s
+       INNER JOIN traces t ON t.id = s.trace_id
+       WHERE s.trace_id = ? AND t.project_id = ?
+       ORDER BY s.started_at ASC, s.id ASC`,
+      [id, projectId],
     );
     const publicSpans: SpanPublic[] = [];
     for (const span of spans) publicSpans.push(await this.hydrate(span));
@@ -280,9 +276,8 @@ export class SqlTraceStore implements TraceStore {
     demo: boolean,
   ): Promise<void> {
     const prepared = prepareTrace(trace);
-    const statements: { sql: string; params: unknown[] }[] = [
-      {
-        sql: `INSERT INTO traces (
+    await this.sql.run(
+      `INSERT INTO traces (
           id, project_id, name, status, service_name, agent_name, conversation_id,
           started_at, ended_at, duration_ms, span_count, input_tokens, output_tokens,
           cost_micro_usd, cost_complete, error_message, demo, price_version
@@ -291,29 +286,40 @@ export class SqlTraceStore implements TraceStore {
           name = excluded.name,
           service_name = COALESCE(excluded.service_name, traces.service_name),
           agent_name = COALESCE(excluded.agent_name, traces.agent_name),
-          conversation_id = COALESCE(excluded.conversation_id, traces.conversation_id)`,
-        params: [
-          prepared.summary.id,
-          projectId,
-          prepared.summary.name,
-          prepared.summary.status,
-          prepared.summary.serviceName,
-          prepared.summary.agentName,
-          prepared.summary.conversationId,
-          prepared.summary.startedAt,
-          prepared.summary.endedAt,
-          prepared.summary.durationMs,
-          prepared.summary.spanCount,
-          prepared.summary.inputTokens,
-          prepared.summary.outputTokens,
-          prepared.summary.costMicroUsd,
-          prepared.summary.costComplete ? 1 : 0,
-          prepared.summary.errorMessage,
-          demo ? 1 : 0,
-          prepared.summary.priceVersion,
-        ],
-      },
-    ];
+          conversation_id = COALESCE(excluded.conversation_id, traces.conversation_id)
+        WHERE traces.project_id = excluded.project_id AND traces.demo = 0`,
+      [
+        prepared.summary.id,
+        projectId,
+        prepared.summary.name,
+        prepared.summary.status,
+        prepared.summary.serviceName,
+        prepared.summary.agentName,
+        prepared.summary.conversationId,
+        prepared.summary.startedAt,
+        prepared.summary.endedAt,
+        prepared.summary.durationMs,
+        prepared.summary.spanCount,
+        prepared.summary.inputTokens,
+        prepared.summary.outputTokens,
+        prepared.summary.costMicroUsd,
+        prepared.summary.costComplete ? 1 : 0,
+        prepared.summary.errorMessage,
+        demo ? 1 : 0,
+        prepared.summary.priceVersion,
+      ],
+    );
+    const owner = await this.sql.first<{ project_id: string; demo: number }>(
+      "SELECT project_id, demo FROM traces WHERE id = ?",
+      [trace.traceId],
+    );
+    if (!owner) throw new HttpError(503, "store unavailable");
+    if (owner.demo === 1 && !demo) throw new HttpError(409, "demo traces are read-only");
+    if (owner.project_id !== projectId) {
+      throw new HttpError(409, "trace belongs to another project");
+    }
+
+    const statements: { sql: string; params: unknown[] }[] = [];
     for (const span of prepared.spans) {
       let inputKey: string | null = null;
       let outputKey: string | null = null;
@@ -358,7 +364,10 @@ export class SqlTraceStore implements TraceStore {
           input_inline = excluded.input_inline,
           output_inline = excluded.output_inline,
           input_r2_key = excluded.input_r2_key,
-          output_r2_key = excluded.output_r2_key`,
+          output_r2_key = excluded.output_r2_key
+        WHERE EXISTS (
+          SELECT 1 FROM traces WHERE traces.id = spans.trace_id AND traces.project_id = ?
+        )`,
         params: [
           trace.traceId,
           span.id,
@@ -388,15 +397,17 @@ export class SqlTraceStore implements TraceStore {
           span.outputInline,
           inputKey,
           outputKey,
+          projectId,
         ],
       });
     }
     const spanIds = prepared.spans.map((span) => span.id);
     statements.push({
-      sql: `DELETE FROM spans WHERE trace_id = ? AND id NOT IN (${spanIds.map(() => "?").join(", ")})`,
-      params: [trace.traceId, ...spanIds],
+      sql: `DELETE FROM spans WHERE trace_id = ? AND id NOT IN (${spanIds.map(() => "?").join(", ")})
+            AND EXISTS (SELECT 1 FROM traces WHERE traces.id = ? AND traces.project_id = ?)`,
+      params: [trace.traceId, ...spanIds, trace.traceId, projectId],
     });
-    statements.push({ sql: RECOMPUTE_SQL, params: [trace.traceId] });
+    statements.push({ sql: RECOMPUTE_SQL, params: [trace.traceId, projectId] });
     await this.sql.batch(statements);
   }
 }
@@ -438,7 +449,7 @@ UPDATE traces SET
   price_version = (
     SELECT price_version FROM spans WHERE trace_id = ?1 AND price_version IS NOT NULL LIMIT 1
   )
-WHERE id = ?1
+WHERE id = ?1 AND project_id = ?2
 `;
 
 function toSummary(row: TraceRow): TraceSummary {
