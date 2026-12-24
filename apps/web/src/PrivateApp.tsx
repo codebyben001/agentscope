@@ -27,12 +27,29 @@ function readStoredKey(): string {
   }
 }
 
-function writeStoredKey(value: string): void {
+function writeStoredKey(value: string): boolean {
+  if (value) {
+    try {
+      sessionStorage.setItem(KEY_STORE, value);
+      return sessionStorage.getItem(KEY_STORE) === value;
+    } catch {
+      return false;
+    }
+  }
   try {
-    if (value) sessionStorage.setItem(KEY_STORE, value);
-    else sessionStorage.removeItem(KEY_STORE);
+    sessionStorage.removeItem(KEY_STORE);
   } catch {
-    return;
+    try {
+      sessionStorage.setItem(KEY_STORE, "");
+    } catch {
+      return false;
+    }
+  }
+  try {
+    const stored = sessionStorage.getItem(KEY_STORE);
+    return stored == null || stored === "";
+  } catch {
+    return false;
   }
 }
 
@@ -45,6 +62,7 @@ export function PrivateApp({ meta }: { meta: Meta }) {
   const route = useRoute();
   const [selected, setSelected] = useState<string[]>([]);
   const [generation, setGeneration] = useState(0);
+  const [clearError, setClearError] = useState<string | null>(null);
   const [apiKey, setKey] = useState(() => {
     if (!parsed || parsed.demoMode !== false || parsed.dataSource !== "project") {
       setApiKey("");
@@ -57,9 +75,18 @@ export function PrivateApp({ meta }: { meta: Meta }) {
 
   function saveKey(value: string) {
     const next = value.trim();
+    const persisted = writeStoredKey(next);
+    if (!next && !persisted) {
+      setKey("");
+      setApiKey("");
+      setSelected([]);
+      setGeneration((current) => current + 1);
+      setClearError("Could not clear the stored project key.");
+      return;
+    }
+    setClearError(null);
     setKey(next);
     setApiKey(next);
-    writeStoredKey(next);
     setSelected([]);
     setGeneration((current) => current + 1);
   }
@@ -99,6 +126,7 @@ export function PrivateApp({ meta }: { meta: Meta }) {
       <main>
         <Banner meta={parsed} signedIn={signedIn} />
         <KeyField value={apiKey} onChange={saveKey} />
+        {clearError ? <p className="error">{clearError}</p> : null}
         <div key={generation}>
           {detail?.[1] ? (
             <Detail
@@ -518,6 +546,7 @@ function Detail({
       </div>
       {span ? (
         <SpanPanel
+          key={span.id}
           traceId={detail.trace.id}
           span={span}
           suggestion={detail.suggest[span.id] ?? ""}
@@ -605,10 +634,10 @@ function SpanPanel({
         `${response.note} ${response.provider} · ${response.model} · est. ${response.inputTokens}/${response.outputTokens} tokens`,
       );
     } catch (reason) {
-      if (!live.current || aborted(reason)) return;
+      if (!live.current || next.signal.aborted || aborted(reason)) return;
       setError(message(reason));
     } finally {
-      if (live.current) setBusy(false);
+      if (controller.current === next) setBusy(false);
     }
   }
 

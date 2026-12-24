@@ -382,6 +382,77 @@ describe("private UI isolation and pagination", () => {
     }
   });
 
+  it("does not show a stale replay error after switching spans", async () => {
+    const first = detail(TRACE_A, "alpha-detail");
+    first.spans.push({
+      ...first.spans[0]!,
+      id: "bbbbbbbbbbbbbbbb",
+      name: "chat-two",
+    });
+    first.suggest = {
+      aaaaaaaaaaaaaaaa: "edited",
+      bbbbbbbbbbbbbbbb: "edited-two",
+    } as typeof first.suggest;
+    first.trace.spanCount = 2;
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      const path = String(input);
+      if (path === "/api/replay") {
+        const encoder = new TextEncoder();
+        const stream = new ReadableStream({
+          start(controller) {
+            const timer = setTimeout(() => {
+              controller.enqueue(encoder.encode(JSON.stringify({ error: "STALE_REPLAY_500" })));
+              controller.close();
+            }, 250);
+            init?.signal?.addEventListener("abort", () => {
+              clearTimeout(timer);
+              controller.error(new DOMException("Aborted", "AbortError"));
+            });
+          },
+        });
+        return new Response(stream, {
+          status: 500,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (path.startsWith("/api/traces/")) {
+        return new Response(JSON.stringify(first), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(
+        JSON.stringify({ traces: [summary(TRACE_A, "alpha-run")], nextCursor: null }),
+        { status: 200, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+
+    await renderApp();
+    await submitKey(KEY_A);
+    await flush(220);
+    await act(async () => {
+      window.history.pushState({}, "", `/traces/${TRACE_A}`);
+      window.dispatchEvent(new PopStateEvent("popstate"));
+    });
+    await flush(50);
+    expect(document.body.textContent).toContain("chat-two");
+    await act(async () => {
+      [...document.querySelectorAll("button")]
+        .find((button) => /run replay/i.test(button.textContent ?? ""))
+        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flush(30);
+    await act(async () => {
+      [...document.querySelectorAll("button.span-row")]
+        .find((button) => (button.textContent ?? "").includes("chat-two"))
+        ?.dispatchEvent(new MouseEvent("click", { bubbles: true }));
+    });
+    await flush(400);
+    expect(document.body.textContent).toContain("chat-two");
+    expect(document.body.textContent).not.toContain("STALE_REPLAY_500");
+    expect(document.body.textContent).not.toContain("request failed (500)");
+  });
+
   it("sends the list cursor on later pages", async () => {
     const seen: string[] = [];
     globalThis.fetch = (async (input: RequestInfo | URL) => {

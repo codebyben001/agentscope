@@ -14,7 +14,7 @@ function authHeaders(extra?: HeadersInit): Headers {
 
 async function getJson<T>(path: string, signal?: AbortSignal): Promise<T> {
   const response = await fetch(path, { headers: authHeaders(), signal });
-  if (!response.ok) throw new Error(await errorText(response));
+  if (!response.ok) throw new Error(await errorText(response, signal));
   return (await response.json()) as T;
 }
 
@@ -65,15 +65,18 @@ export async function replay(
     body: JSON.stringify(input),
     signal,
   });
-  if (!response.ok) throw new Error(await errorText(response));
+  if (!response.ok) throw new Error(await errorText(response, signal));
   return (await response.json()) as ReplayResult;
 }
 
-async function errorText(response: Response): Promise<string> {
+async function errorText(response: Response, signal?: AbortSignal): Promise<string> {
   try {
     const body = (await response.json()) as { error?: string };
     return body.error ?? `request failed (${response.status})`;
-  } catch {
+  } catch (error) {
+    if (signal?.aborted || (error instanceof DOMException && error.name === "AbortError")) {
+      throw error;
+    }
     return `request failed (${response.status})`;
   }
 }

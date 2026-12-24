@@ -98,4 +98,51 @@ test.describe("private build", () => {
     await expect(page.getByLabel("project key")).toBeVisible();
     await expect(page.getByLabel("project key")).toHaveAttribute("type", "password");
   });
+
+  test("Clear stays signed out after reload when removeItem throws", async ({ page }) => {
+    await page.addInitScript(() => {
+      Storage.prototype.removeItem = function removeItem() {
+        throw new Error("removeItem blocked");
+      };
+    });
+    await page.route("**/api/meta", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(projectMeta),
+      });
+    });
+    await page.route("**/api/traces**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ traces: [], nextCursor: null, dataSource: "project" }),
+      });
+    });
+    await page.goto("/");
+    await page.getByLabel("project key").fill(KEY);
+    await page.getByRole("button", { name: "Use key" }).click();
+    await expect(page.getByText("project key.")).toBeVisible();
+    await page.getByRole("button", { name: "Clear" }).click();
+    await expect(page.getByText("synthetic trace.")).toBeVisible();
+    const hits: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      const auth = request.headers()["authorization"];
+      if (
+        auth &&
+        (url.pathname === "/api/traces" ||
+          url.pathname.startsWith("/api/traces/") ||
+          url.pathname === "/api/diff" ||
+          url.pathname === "/api/replay")
+      ) {
+        hits.push(`${request.method()} ${url.pathname}`);
+      }
+    });
+    await page.reload();
+    await expect(page.getByLabel("project key")).toBeVisible();
+    await expect(page.getByText("synthetic trace.")).toBeVisible();
+    expect(hits).toEqual([]);
+    await expect(page.getByText("project key.")).toHaveCount(0);
+  });
 });
