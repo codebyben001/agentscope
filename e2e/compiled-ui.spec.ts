@@ -99,6 +99,41 @@ test.describe("private build", () => {
     await expect(page.getByLabel("project key")).toHaveAttribute("type", "password");
   });
 
+  test("strict metadata rejects identity and replay label mismatches", async ({ page }) => {
+    const hits = await collectProjectRequests(page);
+    await page.addInitScript((key) => {
+      sessionStorage.setItem("agentscope.projectKey", key);
+    }, KEY);
+    const invalid = [
+      { ...projectMeta, name: "other-app" },
+      { ...projectMeta, deployedCommit: "   " },
+      { ...projectMeta, replay: { ...projectMeta.replay, label: "   " } },
+      {
+        ...projectMeta,
+        replay: {
+          provider: "openai",
+          mock: false,
+          label: "Mock replay. Model step only; tools are not rerun.",
+        },
+      },
+    ];
+    for (const body of invalid) {
+      hits.length = 0;
+      await page.route("**/api/meta", async (route) => {
+        await route.fulfill({
+          status: 200,
+          contentType: "application/json",
+          body: JSON.stringify(body),
+        });
+      });
+      await page.goto("/");
+      await expect(page.getByText("synthetic trace.")).toBeVisible();
+      await expect(page.getByLabel("project key")).toHaveCount(0);
+      expect(hits).toEqual([]);
+      await page.unroute("**/api/meta");
+    }
+  });
+
   test("Clear stays signed out after reload when removeItem throws", async ({ page }) => {
     await page.addInitScript(() => {
       Storage.prototype.removeItem = function removeItem() {

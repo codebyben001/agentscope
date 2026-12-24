@@ -88,6 +88,7 @@ async function applyMigrations(db: D1Database): Promise<void> {
     .filter(Boolean)) {
     await db.prepare(statement).run();
   }
+  await db.prepare("ALTER TABLE traces ADD COLUMN published INTEGER NOT NULL DEFAULT 1").run();
 }
 
 describe("tenant isolation race", () => {
@@ -157,11 +158,14 @@ describe("tenant isolation race", () => {
       expect(leftKey).toContain("proj_left");
       expect(rightKey).toContain("proj_right");
       expect(leftKey).not.toBe(rightKey);
-      const leftObject = await proxy.env.PAYLOADS.get(leftKey);
-      const rightObject = await proxy.env.PAYLOADS.get(rightKey);
-      const stored = [leftObject, rightObject].filter((object) => object !== null);
-      expect(stored).toHaveLength(1);
-      const body = stored[0] ? await stored[0].text() : "";
+      const leftListed = await proxy.env.PAYLOADS.list({ prefix: `${leftKey}/` });
+      const rightListed = await proxy.env.PAYLOADS.list({ prefix: `${rightKey}/` });
+      const storedKeys = [...leftListed.objects, ...rightListed.objects].map(
+        (object) => object.key,
+      );
+      expect(storedKeys).toHaveLength(1);
+      const storedObject = storedKeys[0] ? await proxy.env.PAYLOADS.get(storedKeys[0]) : null;
+      const body = storedObject ? await storedObject.text() : "";
       expect(body.includes(winner === "left" ? "LEFTSECRET" : "RIGHTSECRET")).toBe(true);
       expect(body.includes(winner === "left" ? "RIGHTSECRET" : "LEFTSECRET")).toBe(false);
     } finally {

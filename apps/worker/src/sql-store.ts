@@ -9,6 +9,7 @@ import {
   isReservedDemoTraceId,
   payloadKey,
   prepareTrace,
+  randomHex,
   type NormalizedTrace,
   type RunStatus,
   type SpanPublic,
@@ -150,14 +151,15 @@ export class SqlTraceStore implements TraceStore {
 
   async ensureDemo(): Promise<void> {
     const row = await this.sql.first<{ n: number }>(
-      "SELECT COUNT(*) AS n FROM traces WHERE demo = 1",
+      "SELECT COUNT(*) AS n FROM traces WHERE demo = 1 AND published = 1",
     );
     if ((row?.n ?? 0) >= demoTraces().length) return;
     for (const trace of demoTraces()) {
-      const existing = await this.sql.first<{ id: string }>("SELECT id FROM traces WHERE id = ?", [
-        trace.traceId,
-      ]);
-      if (existing) continue;
+      const existing = await this.sql.first<{ published: number }>(
+        "SELECT published FROM traces WHERE id = ?",
+        [trace.traceId],
+      );
+      if (existing?.published === 1) continue;
       await this.insertPrepared(DEMO_PROJECT_ID, trace, true);
     }
   }
@@ -172,7 +174,7 @@ export class SqlTraceStore implements TraceStore {
   }
 
   async list(query: ListQuery): Promise<ListResult> {
-    const where: string[] = ["project_id = ?"];
+    const where: string[] = ["project_id = ?", "published = 1"];
     const params: unknown[] = [query.projectId];
     if (query.status) {
       where.push("status = ?");
@@ -210,14 +212,14 @@ export class SqlTraceStore implements TraceStore {
 
   async get(id: string, projectId: string): Promise<TraceDetail | null> {
     const trace = await this.sql.first<TraceRow>(
-      "SELECT * FROM traces WHERE id = ? AND project_id = ?",
+      "SELECT * FROM traces WHERE id = ? AND project_id = ? AND published = 1",
       [id, projectId],
     );
     if (!trace) return null;
     const spans = await this.sql.all<SpanRow>(
       `SELECT s.* FROM spans s
        INNER JOIN traces t ON t.id = s.trace_id
-       WHERE s.trace_id = ? AND t.project_id = ?
+       WHERE s.trace_id = ? AND t.project_id = ? AND t.published = 1
        ORDER BY s.started_at ASC, s.id ASC`,
       [id, projectId],
     );
@@ -280,14 +282,9 @@ export class SqlTraceStore implements TraceStore {
       `INSERT INTO traces (
           id, project_id, name, status, service_name, agent_name, conversation_id,
           started_at, ended_at, duration_ms, span_count, input_tokens, output_tokens,
-          cost_micro_usd, cost_complete, error_message, demo, price_version
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-        ON CONFLICT(id) DO UPDATE SET
-          name = excluded.name,
-          service_name = COALESCE(excluded.service_name, traces.service_name),
-          agent_name = COALESCE(excluded.agent_name, traces.agent_name),
-          conversation_id = COALESCE(excluded.conversation_id, traces.conversation_id)
-        WHERE traces.project_id = excluded.project_id AND traces.demo = 0`,
+          cost_micro_usd, cost_complete, error_message, demo, price_version, published
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 0)
+        ON CONFLICT(id) DO NOTHING`,
       [
         prepared.summary.id,
         projectId,
@@ -319,18 +316,54 @@ export class SqlTraceStore implements TraceStore {
       throw new HttpError(409, "trace belongs to another project");
     }
 
-    const statements: { sql: string; params: unknown[] }[] = [];
+    const version = randomHex(8);
+    const staged: { inputKey: string | null; outputKey: string | null }[] = [];
     for (const span of prepared.spans) {
       let inputKey: string | null = null;
       let outputKey: string | null = null;
       if (span.inputExternal) {
-        inputKey = payloadKey(projectId, trace.traceId, span.id, "input");
+        inputKey = `${payloadKey(projectId, trace.traceId, span.id, "input")}/v/${version}`;
         await this.payloads.put(inputKey, span.inputExternal);
       }
       if (span.outputExternal) {
-        outputKey = payloadKey(projectId, trace.traceId, span.id, "output");
+        outputKey = `${payloadKey(projectId, trace.traceId, span.id, "output")}/v/${version}`;
         await this.payloads.put(outputKey, span.outputExternal);
       }
+      staged.push({ inputKey, outputKey });
+    }
+
+    const statements: { sql: string; params: unknown[] }[] = [
+      {
+        sql: `UPDATE traces SET
+          name = ?, status = ?, service_name = ?, agent_name = ?, conversation_id = ?,
+          started_at = ?, ended_at = ?, duration_ms = ?, span_count = ?, input_tokens = ?,
+          output_tokens = ?, cost_micro_usd = ?, cost_complete = ?, error_message = ?,
+          price_version = ?, published = 1
+        WHERE id = ? AND project_id = ?`,
+        params: [
+          prepared.summary.name,
+          prepared.summary.status,
+          prepared.summary.serviceName,
+          prepared.summary.agentName,
+          prepared.summary.conversationId,
+          prepared.summary.startedAt,
+          prepared.summary.endedAt,
+          prepared.summary.durationMs,
+          prepared.summary.spanCount,
+          prepared.summary.inputTokens,
+          prepared.summary.outputTokens,
+          prepared.summary.costMicroUsd,
+          prepared.summary.costComplete ? 1 : 0,
+          prepared.summary.errorMessage,
+          prepared.summary.priceVersion,
+          trace.traceId,
+          projectId,
+        ],
+      },
+    ];
+    for (const [index, span] of prepared.spans.entries()) {
+      const inputKey = staged[index]?.inputKey ?? null;
+      const outputKey = staged[index]?.outputKey ?? null;
       statements.push({
         sql: `INSERT INTO spans (
           trace_id, id, parent_span_id, name, kind, operation, status, provider, request_model, response_model,

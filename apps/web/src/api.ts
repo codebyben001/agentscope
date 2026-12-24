@@ -120,34 +120,46 @@ export interface ReplayResult {
 export type ExhibitMode = "synthetic" | "project";
 
 const DATA_SOURCES = new Set(["synthetic", "project", "database", "embedded"]);
-const REPLAY_PROVIDERS = new Set(["mock", "openai", "anthropic"]);
+const REPLAY_LABELS: Record<string, { mock: boolean; label: string }> = {
+  mock: { mock: true, label: "Mock replay. Model step only; tools are not rerun." },
+  openai: { mock: false, label: "Paid OpenAI replay. Model step only; tools are not rerun." },
+  anthropic: { mock: false, label: "Paid Anthropic replay. Model step only; tools are not rerun." },
+};
+
+function trimmed(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const next = value.trim();
+  return next.length > 0 ? next : null;
+}
 
 export function parseMeta(value: unknown): Meta | null {
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
   const meta = value as Record<string, unknown>;
-  if (typeof meta.name !== "string" || meta.name.length === 0) return null;
+  if (meta.name !== "agentscope") return null;
   if (typeof meta.demoMode !== "boolean") return null;
-  if (typeof meta.deployedCommit !== "string" || meta.deployedCommit.length === 0) return null;
+  const deployedCommit = trimmed(meta.deployedCommit);
+  if (!deployedCommit) return null;
   if (typeof meta.dataSource !== "string" || !DATA_SOURCES.has(meta.dataSource)) return null;
   if (!meta.replay || typeof meta.replay !== "object" || Array.isArray(meta.replay)) return null;
   const replay = meta.replay as Record<string, unknown>;
-  if (typeof replay.provider !== "string" || !REPLAY_PROVIDERS.has(replay.provider)) return null;
-  if (typeof replay.mock !== "boolean") return null;
-  if (typeof replay.label !== "string" || replay.label.length === 0) return null;
-  if (replay.mock !== (replay.provider === "mock")) return null;
+  if (typeof replay.provider !== "string" || !(replay.provider in REPLAY_LABELS)) return null;
+  const expected = REPLAY_LABELS[replay.provider];
+  if (!expected || replay.mock !== expected.mock) return null;
+  if (trimmed(replay.label) !== expected.label) return null;
   if (!meta.priceTable || typeof meta.priceTable !== "object" || Array.isArray(meta.priceTable)) {
     return null;
   }
   const priceTable = meta.priceTable as Record<string, unknown>;
-  if (typeof priceTable.version !== "string" || priceTable.version.length === 0) return null;
-  if (typeof priceTable.note !== "string" || priceTable.note.length === 0) return null;
+  const version = trimmed(priceTable.version);
+  const note = trimmed(priceTable.note);
+  if (!version || !note) return null;
   return {
-    name: meta.name,
+    name: "agentscope",
     demoMode: meta.demoMode,
-    deployedCommit: meta.deployedCommit,
+    deployedCommit,
     dataSource: meta.dataSource as Meta["dataSource"],
-    replay: { provider: replay.provider, mock: replay.mock, label: replay.label },
-    priceTable: { version: priceTable.version, note: priceTable.note },
+    replay: { provider: replay.provider, mock: expected.mock, label: expected.label },
+    priceTable: { version, note },
   };
 }
 

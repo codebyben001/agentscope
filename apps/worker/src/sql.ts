@@ -34,13 +34,9 @@ export function d1Sql(db: D1Database): Sql {
     },
     async batch(statements: SqlStatement[]): Promise<void> {
       if (statements.length === 0) return;
-      const chunkSize = 40;
-      for (let index = 0; index < statements.length; index += chunkSize) {
-        const chunk = statements.slice(index, index + chunkSize);
-        await db.batch(
-          chunk.map((statement) => db.prepare(statement.sql).bind(...statement.params)),
-        );
-      }
+      await db.batch(
+        statements.map((statement) => db.prepare(statement.sql).bind(...statement.params)),
+      );
     },
   };
 }
