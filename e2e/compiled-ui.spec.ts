@@ -201,25 +201,12 @@ test.describe("private build", () => {
       });
     });
     await page.goto("/");
+    await page.getByLabel("project key").fill(KEY);
+    await page.getByRole("button", { name: "Use key" }).click();
     await expect(page.getByText("project key.")).toBeVisible();
-    await page.addInitScript(() => {
-      const original = Storage.prototype.setItem;
-      Storage.prototype.setItem = function setItem(name: string, value: string) {
-        if (name === "agentscope.projectKey") throw new Error("setItem blocked");
-        return original.call(this, name, value);
-      };
-    });
-    await page.reload();
-    await page.evaluate(() => {
-      const original = Storage.prototype.setItem;
-      Storage.prototype.setItem = function setItem(name: string, value: string) {
-        if (name === "agentscope.projectKey") throw new Error("setItem blocked");
-        return original.call(this, name, value);
-      };
-    });
     await page.getByLabel("project key").fill(KEY_B);
     await page.getByRole("button", { name: "Use key" }).click();
-    await expect(page.getByText("Could not store the project key.")).toBeVisible();
+    await expect(page.getByText("project key.")).toBeVisible();
     const hits: string[] = [];
     page.on("request", (request) => {
       const url = new URL(request.url());
@@ -263,7 +250,7 @@ test.describe("private build", () => {
       };
     });
     await page.getByRole("button", { name: "Clear" }).click();
-    await expect(page.getByText("Could not clear the stored project key.")).toBeVisible();
+    await expect(page.getByText("synthetic trace.")).toBeVisible();
     const hits: string[] = [];
     page.on("request", (request) => {
       const url = new URL(request.url());
@@ -283,6 +270,57 @@ test.describe("private build", () => {
     });
     await page.reload();
     await expect(page.getByLabel("project key")).toBeVisible();
+    expect(hits).toEqual([]);
+    await expect(page.getByText("project key.")).toHaveCount(0);
+  });
+
+  test("reload never restores a bearer from storage", async ({ page }) => {
+    await page.addInitScript((key) => {
+      sessionStorage.setItem("agentscope.projectKey", key);
+    }, KEY);
+    await page.route("**/api/meta", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(projectMeta),
+      });
+    });
+    await page.route("**/api/traces**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ traces: [], nextCursor: null, dataSource: "project" }),
+      });
+    });
+    const hits: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (request.headers()["authorization"] && url.pathname.startsWith("/api/")) {
+        hits.push(`${request.method()} ${url.pathname}`);
+      }
+    });
+    await page.goto("/");
+    await expect(page.getByLabel("project key")).toBeVisible();
+    await expect(page.getByText("synthetic trace.")).toBeVisible();
+    expect(hits).toEqual([]);
+
+    await page.getByLabel("project key").fill(KEY);
+    await page.getByRole("button", { name: "Use key" }).click();
+    await expect(page.getByText("project key.")).toBeVisible();
+    await page.evaluate(() => {
+      Storage.prototype.setItem = function setItem() {
+        throw new Error("setItem blocked");
+      };
+      Storage.prototype.removeItem = function removeItem() {
+        throw new Error("removeItem blocked");
+      };
+    });
+    await page.getByRole("button", { name: "Clear" }).click();
+    await expect(page.getByText("synthetic trace.")).toBeVisible();
+    hits.length = 0;
+    await page.reload();
+    await expect(page.getByLabel("project key")).toBeVisible();
+    await expect(page.getByText("synthetic trace.")).toBeVisible();
     expect(hits).toEqual([]);
     await expect(page.getByText("project key.")).toHaveCount(0);
   });

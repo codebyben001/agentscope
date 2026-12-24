@@ -238,8 +238,8 @@ describe("private build", () => {
         { path: "/api/replay", auth: "Bearer ask_private" },
       ]);
       const privateApp = readFileSync(new URL("../src/PrivateApp.tsx", import.meta.url), "utf8");
-      expect(privateApp).toMatch(/sessionStorage/);
-      expect(privateApp).toMatch(/agentscope\.projectKey/);
+      expect(privateApp).not.toMatch(/sessionStorage\.getItem/);
+      expect(privateApp).toMatch(/dropLegacyStoredKey/);
     } finally {
       setApiKey("");
       globalThis.fetch = original;
