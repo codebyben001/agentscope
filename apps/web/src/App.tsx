@@ -4,11 +4,23 @@ import {
   SYNTHETIC_TRACE_ID,
   syntheticTraceView,
 } from "@agentscope/core";
-import { useEffect, useState } from "react";
-import { fetchMeta, resolveExhibitMode, type Meta, type SpanPublic, type TraceDetail } from "./api";
+import { lazy, Suspense, useEffect, useState } from "react";
+import {
+  fetchMeta,
+  resolveExhibitMode,
+  type ExhibitMode,
+  type Meta,
+  type SpanPublic,
+  type TraceDetail,
+} from "./api";
+import { privateBuildEnabled } from "./build";
 import { barBox, exhibitFacts, formatCost, formatDuration, formatWhen, spanDepths } from "./layout";
 
 const SYNTHETIC = syntheticTraceView();
+const PRIVATE_BUILD = privateBuildEnabled();
+const PrivateRoot = PRIVATE_BUILD
+  ? lazy(() => import("./PrivateApp").then((mod) => ({ default: mod.PrivateApp })))
+  : null;
 
 export function App() {
   const route = useRoute();
@@ -28,8 +40,16 @@ export function App() {
       });
   }, []);
 
-  const mode = resolveExhibitMode(meta, metaFailed);
+  const mode = resolveExhibitMode(meta, metaFailed, PRIVATE_BUILD);
   const detail = route.path.match(/^\/traces\/([0-9a-f]{32})$/);
+
+  if (mode === "project" && meta && PrivateRoot) {
+    return (
+      <Suspense fallback={<div className="banner">Loading…</div>}>
+        <PrivateRoot meta={meta} />
+      </Suspense>
+    );
+  }
 
   return (
     <div className="shell">
@@ -72,22 +92,24 @@ function Banner({
 }: {
   meta: Meta | null;
   error: string | null;
-  mode: "synthetic";
+  mode: ExhibitMode;
 }) {
   if (error) {
     return (
       <div className="banner">
-        Could not load instance metadata. {error} Showing the synthetic exhibit only.
+        <strong>synthetic trace.</strong> Could not load instance metadata. {error} Showing the
+        synthetic exhibit only.
       </div>
     );
   }
   if (!meta) return <div className="banner">Loading…</div>;
+  const priceVersion = meta.priceTable?.version ?? "unknown";
   return (
     <div className="banner">
       <strong>synthetic trace.</strong> This {mode}-only page shows one checked-in fictional run
       where a planned versioned write diverged into a force write. It is not live traffic.{" "}
-      {MOCK_REPLAY_LABEL} Cost figures are estimates from published list prices (
-      {meta.priceTable.version}), not an invoice. For a new task, use Inspect from the{" "}
+      {MOCK_REPLAY_LABEL} Cost figures are estimates from published list prices ({priceVersion}),
+      not an invoice. For a new task, use Inspect from the{" "}
       <a href="https://codebyben.dev/plugin">site install page</a>. Public marketplace commands
       still install the live release until a separately approved switch.
     </div>

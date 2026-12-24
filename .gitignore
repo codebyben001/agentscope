@@ -8,6 +8,8 @@ coverage
 !.dev.vars.example
 .DS_Store
 apps/web/dist
+playwright-report
+test-results
 apps/worker/worker-configuration.d.ts
 wrangler.deploy.jsonc
 .agentscope/

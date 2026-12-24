@@ -15,7 +15,7 @@ AgentScope is a monorepo. `packages/core` is pure TypeScript: the span model, va
 | `POST /api/v1/ingest`        | project key | Native batch from the SDK                                               |
 | `POST /v1/traces`            | project key | OTLP/HTTP JSON                                                          |
 
-The public page does not call the read routes. It renders the synthetic trace from `packages/core/src/demo.ts` at `/traces/d17e0000d17e0000d17e0000d17e0000`. A missing or revoked key is 401. A trace owned by another project is 404. Authenticated reads, diffs, and replays are rate limited per project (120 reads/min, 20 replays/min, 60 ingests/min). API responses send `cache-control: no-store`.
+The public page does not call the read routes. It renders the synthetic trace from `packages/core/src/demo.ts` at `/traces/d17e0000d17e0000d17e0000d17e0000`. A private build (`VITE_PRIVATE_UI=true`) may call those routes after `/api/meta` reports `demoMode: false`. A missing or revoked key is 401. A trace owned by another project is 404. Authenticated reads, diffs, and replays are rate limited per project (120 reads/min, 20 replays/min, 60 ingests/min). API responses send `cache-control: no-store`.
 
 `DEMO_MODE` defaults to `true` and forces mock replay. It does not open project rows to anonymous callers. `deployedCommit` is the `DEPLOYED_COMMIT` var: `local` in `wrangler dev`, and the git SHA on a GitHub deploy. If the store throws, the read returns 503. There is no in-memory fallback of project rows.
 

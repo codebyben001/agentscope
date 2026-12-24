@@ -25,5 +25,9 @@ jobs:
       - run: pnpm typecheck
       - run: pnpm test
       - run: pnpm build
+      - run: pnpm exec playwright install --with-deps chromium firefox
+      - run: pnpm test:e2e:public
+      - run: pnpm build:private
+      - run: pnpm test:e2e:private
 
       - run: node scripts/privacy-check.mjs
