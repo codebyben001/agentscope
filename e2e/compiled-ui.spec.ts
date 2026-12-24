@@ -180,4 +180,110 @@ test.describe("private build", () => {
     expect(hits).toEqual([]);
     await expect(page.getByText("project key.")).toHaveCount(0);
   });
+
+  test("failed key switch does not activate or restore a prior bearer", async ({ page }) => {
+    const KEY_B = `ask_${"b".repeat(40)}`;
+    await page.addInitScript((key) => {
+      sessionStorage.setItem("agentscope.projectKey", key);
+    }, KEY);
+    await page.route("**/api/meta", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(projectMeta),
+      });
+    });
+    await page.route("**/api/traces**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ traces: [], nextCursor: null, dataSource: "project" }),
+      });
+    });
+    await page.goto("/");
+    await expect(page.getByText("project key.")).toBeVisible();
+    await page.addInitScript(() => {
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function setItem(name: string, value: string) {
+        if (name === "agentscope.projectKey") throw new Error("setItem blocked");
+        return original.call(this, name, value);
+      };
+    });
+    await page.reload();
+    await page.evaluate(() => {
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function setItem(name: string, value: string) {
+        if (name === "agentscope.projectKey") throw new Error("setItem blocked");
+        return original.call(this, name, value);
+      };
+    });
+    await page.getByLabel("project key").fill(KEY_B);
+    await page.getByRole("button", { name: "Use key" }).click();
+    await expect(page.getByText("Could not store the project key.")).toBeVisible();
+    const hits: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (request.headers()["authorization"] && url.pathname.startsWith("/api/traces")) {
+        hits.push(request.headers()["authorization"] ?? "");
+      }
+    });
+    await page.reload();
+    await expect(page.getByLabel("project key")).toBeVisible();
+    expect(hits).toEqual([]);
+    await expect(page.getByText("project key.")).toHaveCount(0);
+  });
+
+  test("failed Clear does not restore the prior bearer after reload", async ({ page }) => {
+    await page.route("**/api/meta", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify(projectMeta),
+      });
+    });
+    await page.route("**/api/traces**", async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: "application/json",
+        body: JSON.stringify({ traces: [], nextCursor: null, dataSource: "project" }),
+      });
+    });
+    await page.goto("/");
+    await page.getByLabel("project key").fill(KEY);
+    await page.getByRole("button", { name: "Use key" }).click();
+    await expect(page.getByText("project key.")).toBeVisible();
+    await page.evaluate(() => {
+      Storage.prototype.removeItem = function removeItem() {
+        throw new Error("removeItem blocked");
+      };
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function setItem(name: string, value: string) {
+        if (name === "agentscope.projectKey") throw new Error("setItem blocked");
+        return original.call(this, name, value);
+      };
+    });
+    await page.getByRole("button", { name: "Clear" }).click();
+    await expect(page.getByText("Could not clear the stored project key.")).toBeVisible();
+    const hits: string[] = [];
+    page.on("request", (request) => {
+      const url = new URL(request.url());
+      if (request.headers()["authorization"] && url.pathname.startsWith("/api/traces")) {
+        hits.push(request.headers()["authorization"] ?? "");
+      }
+    });
+    await page.addInitScript(() => {
+      Storage.prototype.removeItem = function removeItem() {
+        throw new Error("removeItem blocked");
+      };
+      const original = Storage.prototype.setItem;
+      Storage.prototype.setItem = function setItem(name: string, value: string) {
+        if (name === "agentscope.projectKey" && value === "") throw new Error("setItem blocked");
+        return original.call(this, name, value);
+      };
+    });
+    await page.reload();
+    await expect(page.getByLabel("project key")).toBeVisible();
+    expect(hits).toEqual([]);
+    await expect(page.getByText("project key.")).toHaveCount(0);
+  });
 });

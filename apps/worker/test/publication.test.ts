@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { sha256Hex } from "@agentscope/core";
 import { R2PayloadStore, type PayloadStore } from "../src/payloads.js";
-import { d1Sql } from "../src/sql.js";
+import { d1Sql, type Sql } from "../src/sql.js";
 import { SqlTraceStore } from "../src/sql-store.js";
 
 const require = createRequire(import.meta.url);
@@ -240,6 +240,69 @@ describe("atomic ingest publication", () => {
         expect(output.startsWith("OUTR")).toBe(true);
       }
       expect(await left.get(TRACE_ID, "proj_other")).toBeNull();
+    } finally {
+      await proxy.dispose();
+      rmSync(persist, { recursive: true, force: true });
+    }
+  });
+
+  it("does not mix an old summary with newly published spans", async () => {
+    const persist = mkdtempSync(join(tmpdir(), "agentscope-pub-"));
+    const proxy = await getPlatformProxy({
+      configPath: "wrangler.jsonc",
+      persist: { path: persist },
+      remoteBindings: false,
+    });
+    try {
+      await applyMigrations(proxy.env.DB);
+      const payloads = new R2PayloadStore(proxy.env.PAYLOADS);
+      const inner = d1Sql(proxy.env.DB);
+      let releaseRead: (() => void) | undefined;
+      const paused = new Promise<void>((resolve) => {
+        releaseRead = resolve;
+      });
+      let armed = false;
+      const gated: Sql = {
+        all: (query, params) => inner.all(query, params),
+        run: (query, params) => inner.run(query, params),
+        batch: (statements) => inner.batch(statements),
+        async first<T>(query: string, params?: unknown[]) {
+          const row = await inner.first<T>(query, params);
+          if (armed && query.includes("FROM traces WHERE id")) {
+            armed = false;
+            await paused;
+          }
+          return row;
+        },
+      };
+      const reader = new SqlTraceStore(gated, payloads);
+      const writer = new SqlTraceStore(inner, payloads);
+      await writer.insertApiKey({
+        id: "key_pub",
+        projectId: "proj_pub",
+        projectName: "pub",
+        name: "pub",
+        prefix: "ask_pub",
+        hash: await sha256Hex(`ask_${"p".repeat(40)}`),
+        createdAt: 1,
+      });
+      await writer.ingest("proj_pub", [bigTrace("old", "INOLD", "OUTOLD")], false);
+      armed = true;
+      const reading = reader.get(TRACE_ID, "proj_pub");
+      await new Promise((resolve) => setTimeout(resolve, 40));
+      await writer.ingest("proj_pub", [bigTrace("new", "INNEW", "OUTNEW")], false);
+      releaseRead?.();
+      const view = await reading;
+      const input = (view?.spans[0]?.input as { text: string } | undefined)?.text ?? "";
+      const output = (view?.spans[0]?.output as { text: string } | undefined)?.text ?? "";
+      if (view?.trace.name === "old") {
+        expect(input.startsWith("INOLD")).toBe(true);
+        expect(output.startsWith("OUTOLD")).toBe(true);
+      } else {
+        expect(view?.trace.name).toBe("new");
+        expect(input.startsWith("INNEW")).toBe(true);
+        expect(output.startsWith("OUTNEW")).toBe(true);
+      }
     } finally {
       await proxy.dispose();
       rmSync(persist, { recursive: true, force: true });

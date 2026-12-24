@@ -18,8 +18,39 @@ import { fetchDiff, fetchTrace, fetchTraces, replay, setApiKey } from "./private
 
 const SYNTHETIC = syntheticTraceView();
 const KEY_STORE = "agentscope.projectKey";
+const UNTRUSTED_STORE = "agentscope.storageUntrusted";
+
+function markStorageUntrusted(): void {
+  try {
+    sessionStorage.setItem(UNTRUSTED_STORE, "1");
+  } catch {
+    return;
+  }
+}
+
+function clearStorageUntrusted(): void {
+  try {
+    sessionStorage.removeItem(UNTRUSTED_STORE);
+  } catch {
+    return;
+  }
+}
+
+function storageTrusted(): boolean {
+  try {
+    if (sessionStorage.getItem(UNTRUSTED_STORE) === "1") return false;
+    const probe = "agentscope.storageProbe";
+    sessionStorage.setItem(probe, "1");
+    const ok = sessionStorage.getItem(probe) === "1";
+    sessionStorage.removeItem(probe);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 function readStoredKey(): string {
+  if (!storageTrusted()) return "";
   try {
     return sessionStorage.getItem(KEY_STORE) ?? "";
   } catch {
@@ -31,8 +62,12 @@ function writeStoredKey(value: string): boolean {
   if (value) {
     try {
       sessionStorage.setItem(KEY_STORE, value);
-      return sessionStorage.getItem(KEY_STORE) === value;
+      const stored = sessionStorage.getItem(KEY_STORE) === value;
+      if (stored) clearStorageUntrusted();
+      else markStorageUntrusted();
+      return stored;
     } catch {
+      markStorageUntrusted();
       return false;
     }
   }
@@ -47,8 +82,12 @@ function writeStoredKey(value: string): boolean {
   }
   try {
     const stored = sessionStorage.getItem(KEY_STORE);
-    return stored == null || stored === "";
+    const cleared = stored == null || stored === "";
+    if (cleared) clearStorageUntrusted();
+    else markStorageUntrusted();
+    return cleared;
   } catch {
+    markStorageUntrusted();
     return false;
   }
 }
@@ -76,12 +115,17 @@ export function PrivateApp({ meta }: { meta: Meta }) {
   function saveKey(value: string) {
     const next = value.trim();
     const persisted = writeStoredKey(next);
-    if (!next && !persisted) {
-      setKey("");
-      setApiKey("");
-      setSelected([]);
-      setGeneration((current) => current + 1);
-      setClearError("Could not clear the stored project key.");
+    if (!persisted) {
+      markStorageUntrusted();
+      if (!next) {
+        setKey("");
+        setApiKey("");
+        setSelected([]);
+        setGeneration((current) => current + 1);
+        setClearError("Could not clear the stored project key.");
+        return;
+      }
+      setClearError("Could not store the project key.");
       return;
     }
     setClearError(null);

@@ -211,18 +211,47 @@ export class SqlTraceStore implements TraceStore {
   }
 
   async get(id: string, projectId: string): Promise<TraceDetail | null> {
-    const trace = await this.sql.first<TraceRow>(
-      "SELECT * FROM traces WHERE id = ? AND project_id = ? AND published = 1",
+    const rows = await this.sql.all<TraceRow & { span_json: string | null }>(
+      `SELECT t.*, (
+         SELECT json_group_array(json_object(
+           'trace_id', s.trace_id,
+           'id', s.id,
+           'parent_span_id', s.parent_span_id,
+           'name', s.name,
+           'kind', s.kind,
+           'operation', s.operation,
+           'status', s.status,
+           'provider', s.provider,
+           'request_model', s.request_model,
+           'response_model', s.response_model,
+           'started_at', s.started_at,
+           'ended_at', s.ended_at,
+           'duration_ms', s.duration_ms,
+           'input_tokens', s.input_tokens,
+           'output_tokens', s.output_tokens,
+           'cache_read_tokens', s.cache_read_tokens,
+           'reasoning_tokens', s.reasoning_tokens,
+           'cost_micro_usd', s.cost_micro_usd,
+           'price_version', s.price_version,
+           'finish_reasons', s.finish_reasons,
+           'tool_name', s.tool_name,
+           'agent_name', s.agent_name,
+           'error_message', s.error_message,
+           'attributes_json', s.attributes_json,
+           'input_inline', s.input_inline,
+           'output_inline', s.output_inline,
+           'input_r2_key', s.input_r2_key,
+           'output_r2_key', s.output_r2_key
+         ))
+         FROM spans s WHERE s.trace_id = t.id
+       ) AS span_json
+       FROM traces t
+       WHERE t.id = ? AND t.project_id = ? AND t.published = 1`,
       [id, projectId],
     );
+    const trace = rows[0];
     if (!trace) return null;
-    const spans = await this.sql.all<SpanRow>(
-      `SELECT s.* FROM spans s
-       INNER JOIN traces t ON t.id = s.trace_id
-       WHERE s.trace_id = ? AND t.project_id = ? AND t.published = 1
-       ORDER BY s.started_at ASC, s.id ASC`,
-      [id, projectId],
-    );
+    const spans = parseSpanSnapshot(trace.span_json);
     const publicSpans: SpanPublic[] = [];
     for (const span of spans) publicSpans.push(await this.hydrate(span));
     return {
@@ -514,6 +543,19 @@ function parseStringArray(value: string | null): string[] {
     return Array.isArray(parsed)
       ? parsed.filter((entry): entry is string => typeof entry === "string")
       : [];
+  } catch {
+    return [];
+  }
+}
+
+function parseSpanSnapshot(value: string | null): SpanRow[] {
+  if (!value) return [];
+  try {
+    const parsed = JSON.parse(value) as unknown;
+    if (!Array.isArray(parsed)) return [];
+    return parsed
+      .filter((entry): entry is SpanRow => Boolean(entry) && typeof entry === "object")
+      .sort((left, right) => left.started_at - right.started_at || left.id.localeCompare(right.id));
   } catch {
     return [];
   }
