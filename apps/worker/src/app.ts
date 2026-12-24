@@ -86,11 +86,7 @@ export function createApp(deps: AppDependencies): Hono {
       demoMode: deps.config.demoMode,
       deployedCommit: deps.config.deployedCommit,
       dataSource: deps.config.demoMode ? "synthetic" : "project",
-      replay: {
-        provider: provider.id,
-        mock: provider.id === "mock",
-        label: MOCK_REPLAY_LABEL,
-      },
+      replay: replayDescriptor(provider.id),
       priceTable: {
         version: PRICE_TABLE_VERSION,
         note: "Estimates from published standard list prices. Not an invoice.",
@@ -229,6 +225,24 @@ function isDemoBlockedPath(path: string): boolean {
     path === "/api/v1/ingest" ||
     path === "/v1/traces"
   );
+}
+
+function replayDescriptor(providerId: string): { provider: string; mock: boolean; label: string } {
+  if (providerId === "openai") {
+    return {
+      provider: "openai",
+      mock: false,
+      label: "Paid OpenAI replay. Model step only; tools are not rerun.",
+    };
+  }
+  if (providerId === "anthropic") {
+    return {
+      provider: "anthropic",
+      mock: false,
+      label: "Paid Anthropic replay. Model step only; tools are not rerun.",
+    };
+  }
+  return { provider: "mock", mock: true, label: MOCK_REPLAY_LABEL };
 }
 
 function selectedProvider(deps: AppDependencies, mock: CompletionProvider): CompletionProvider {

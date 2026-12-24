@@ -10,6 +10,7 @@ function sqlite(): Sql {
   const db = new DatabaseSync(":memory:");
   db.exec("PRAGMA foreign_keys = ON");
   db.exec(readFileSync("migrations/0001_init.sql", "utf8"));
+  db.exec(readFileSync("migrations/0002_published.sql", "utf8"));
   return {
     async all<T>(query: string, params: unknown[] = []): Promise<T[]> {
       return db.prepare(query).all(...(params as never[])) as T[];
@@ -111,7 +112,9 @@ describe("sql store", () => {
       "dddddddddddddddd",
       "input",
     );
-    expect(await payloads.get(key)).toContain(big.slice(0, 20));
+    expect(key.startsWith("p/proj_sql/")).toBe(true);
+    const hydrated = await store.get("dddddddddddddddddddddddddddddddd", "proj_sql");
+    expect((hydrated?.spans[0]?.input as { text: string }).text).toBe(big);
     const hidden = await store.get("dddddddddddddddddddddddddddddddd", "proj_other");
     expect(hidden).toBeNull();
     const visible = await store.get("dddddddddddddddddddddddddddddddd", "proj_sql");
